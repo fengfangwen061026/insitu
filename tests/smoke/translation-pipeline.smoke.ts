@@ -243,6 +243,48 @@ try {
   assert(batchOut.matched.size === 2, 'batch matched 2 paragraphs while isolating 1 missing')
   assert(batchOut.unmatchedIds.length === 1 && batchOut.unmatchedIds[0] === 3, 'unmatchedIds captures only missing paragraph')
 
+  // 8b. 批量返回完整译文但句数与预切分轻微偏差时直接保留整段译文，避免丢弃 4x 输出再重译；严重截断仍重译
+  globalThis.fetch = (async () => {
+    return chatOk(
+      JSON.stringify({
+        paragraphs: [
+          { id: 1, sentences: ['第一句与第二句自然合并后的完整高质量中文译文，清晰传达三句核心语义。', '第三句补充细节。'] },
+          { id: 2, sentences: ['短'] }
+        ]
+      })
+    )
+  }) as typeof fetch
+  const softMismatchOut = await translateParagraphBatch(
+    [
+      {
+        id: 1,
+        en: 'First sentence explains the architecture. Second sentence details the encoder. Third sentence summarizes results.',
+        enSentences: [
+          'First sentence explains the architecture.',
+          'Second sentence details the encoder.',
+          'Third sentence summarizes results.'
+        ]
+      },
+      {
+        id: 2,
+        en: 'A very long academic paragraph discussing multi-head attention and positional encoding across deep transformer layers. It also analyzes scaling behavior.',
+        enSentences: [
+          'A very long academic paragraph discussing multi-head attention and positional encoding across deep transformer layers.',
+          'It also analyzes scaling behavior.'
+        ]
+      }
+    ],
+    EMPTY_PROFILE
+  )
+  assert(
+    softMismatchOut.matched.has(1) &&
+      softMismatchOut.matched.get(1)!.sentences.length === 1 &&
+      softMismatchOut.matched.get(1)!.sentences[0].includes('第三句补充细节') &&
+      softMismatchOut.unmatchedIds.length === 1 &&
+      softMismatchOut.unmatchedIds[0] === 2,
+    'keeps complete softly-mismatched batch translation while still retrying truncated ones'
+  )
+
   globalThis.fetch = (async () => chatOk('not valid json at all')) as typeof fetch
   let caughtFormatErr = false
   try {
@@ -767,6 +809,14 @@ try {
   assert(splitSentences('One. Two. Three.').length === 3, 'splitSentences splits three short sentences')
   assert(splitSentences('A single sentence without period').length === 1, 'splitSentences handles missing period')
   assert(splitSentences('').length === 0, 'splitSentences returns empty array for empty string')
+  assert(
+    splitSentences('Prior work by Vaswani et al. (2017) introduced transformers. See e.g. Tab. 1 and Sec. 3 for details.').length === 2,
+    'splitSentences guards academic abbreviations (et al., e.g., Tab., Sec.)'
+  )
+  assert(
+    splitSentences('We compare models (i.e. Transformer variants on pp. 12). Results improve.').length === 2,
+    'splitSentences guards i.e. and pp. abbreviations'
+  )
 
   // 17. 按页局部翻译（命中本地缓存零请求）、删除术语触发局部重译、暂停翻译立即中止 fetch AbortSignal
   const style = getTranslationBehavior().style
@@ -796,12 +846,31 @@ try {
     id: glossaryDocId, title: 'Glossary test', name: 'glossary.md', sourcePath: '/tmp/glossary.md', folderId: 'root', sourceFormat: 'md',
     direction: 'en-zh', createdAt: Date.now(), updatedAt: Date.now(), pct: 0, lastParaIdx: 0, lastParaId: 'p0',
     offsetRatio: 0, readMask: [], profile: { ...EMPTY_PROFILE, keyTerms: [{ en: 'neural network', zh: '旧译法', note: '' }] },
-    pairsCount: 1, translatedCount: 1, translationStatus: 'done',
-    pairs: [{ id: 'p0', en: 'A neural network learns.', zh: '旧译法学习。', zhStatus: 'done' }]
+    pairsCount: 2, translatedCount: 2, translationStatus: 'done',
+    pairs: [
+      { id: 'p0', en: 'A neural network learns.', zh: '旧译法学习。', zhStatus: 'done' },
+      { id: 'p1', en: 'The author said the detail matters.', zh: '作者说细节很重要。', zhStatus: 'done' }
+    ]
   })
   cache.setCachedTranslation('A neural network learns.', style, cache.glossaryHash([]), JSON.stringify(['神经网络会学习。']))
   const updatedGlossary = await updateDocGlossaryAndRetranslate(glossaryDocId, [], true)
   assert(updatedGlossary?.pairs[0].zh === '神经网络会学习。', 'deleting glossary term retranslates affected paragraphs')
+
+  // 修改短术语 AI 时，只重译含独立词 AI 的段落，绝不误伤含 said/detail 的无关段落
+  let shortTermRetranslateCalls = 0
+  globalThis.fetch = (async () => {
+    shortTermRetranslateCalls++
+    return chatOk('新译法')
+  }) as typeof fetch
+  const afterShortTerm = await updateDocGlossaryAndRetranslate(
+    glossaryDocId,
+    [{ en: 'AI', zh: '人工智能', note: '' }],
+    true
+  )
+  assert(
+    shortTermRetranslateCalls === 0 && afterShortTerm?.pairs[1].zh === '作者说细节很重要。',
+    'updateDocGlossaryAndRetranslate uses word boundaries and does not retranslate unrelated said/detail paragraphs'
+  )
 
   const abortDocId = genDocId()
   docstore.saveDoc({
@@ -1051,6 +1120,166 @@ try {
   releaseBusyFetch()
   await activeRun
   assert(busyRotateErr.includes('正在翻译中'), `rotatePdfPage rejects concurrent active translation (got "${busyRotateErr}")`)
+
+  // 14. 托管模式网络重试幂等键保护：超时/断连重试复用同一 X-Idempotency-Key；明确 HTTP 500 重试换新键
+  const commercial = await import('../../src/main/services/commercial/client.ts')
+  const { createServer } = await import('node:http')
+  const { once } = await import('node:events')
+  const seenKeys: string[] = []
+  let reqPhase = 0
+  const idempServer = createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    const body = raw ? JSON.parse(raw) : {}
+    const send = (status: number, data: object) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(data))
+    }
+    if (req.url === '/api/auth/verify-code') {
+      return send(200, { access_token: 'acc-idemp', refresh_token: 'ref-idemp', user_id: 'u1', device_id: body.device_id })
+    }
+    if (req.url === '/api/me') {
+      return send(200, { user_id: 'u1', email: 'idemp@test.local', balance: { bonus_micro: 100_000, paid_micro: 0, reserved_micro: 0, points: 100 }, export_unlocked: false })
+    }
+    if (req.url === '/v1/chat/completions') {
+      const key = String(req.headers['x-idempotency-key'] || '')
+      seenKeys.push(key)
+      reqPhase++
+      if (reqPhase === 1) {
+        // 首次直接断连模拟超时/丢包
+        req.socket.destroy()
+        return
+      }
+      if (reqPhase === 2 || reqPhase === 3 || reqPhase === 4) {
+        // 连续 3 次 202 reserved/running，验证独立长轮询不会在 2 次后提前失败或换键
+        return send(202, { operation_id: key, status: reqPhase === 2 ? 'reserved' : 'running' })
+      }
+      if (reqPhase === 5) {
+        return send(200, { choices: [{ message: { content: '幂等重放成功。' } }] })
+      }
+      if (reqPhase === 6) {
+        // 新任务明确 HTTP 500，客户端应换新幂等键重试
+        return send(500, { error: 'UPSTREAM_FAILED' })
+      }
+      if (reqPhase === 7) {
+        return send(200, { choices: [{ message: { content: '500后新键成功。' } }] })
+      }
+      if (reqPhase === 8) {
+        // 断连后云端中止上游并标记为 failed，复用原键重放返回 202 failed
+        req.socket.destroy()
+        return
+      }
+      if (reqPhase === 9) {
+        return send(202, { operation_id: key, status: 'failed' })
+      }
+      if (reqPhase === 10) {
+        return send(200, { choices: [{ message: { content: '202失败后换键成功。' } }] })
+      }
+      if (reqPhase === 11) {
+        // 服务端若已返回 200 但正文为空，客户端重试不得擅自轮换幂等键防止重复扣费
+        return send(200, { choices: [{ message: { content: '' } }] })
+      }
+      if (reqPhase === 12) {
+        return send(200, { choices: [{ message: { content: '原键安全结束。' } }] })
+      }
+      // 13+: 持续返回 202 running，用于验证端到端 timeoutMs 守卫（绝不在超时预算外继续发新请求）
+      return send(202, { operation_id: key, status: 'running' })
+    }
+    send(404, { error: 'NOT_FOUND' })
+  })
+  idempServer.listen(0, '127.0.0.1')
+  try {
+    await once(idempServer, 'listening')
+    const iAddr = idempServer.address()
+    if (!iAddr || typeof iAddr === 'string') throw new Error('failed to bind idemp server')
+    globalThis.fetch = origFetch
+    commercial.setConfig({ apiBaseUrl: `http://127.0.0.1:${iAddr.port}`, aiMode: 'hosted' })
+    await commercial.login('idemp@test.local', '123456')
+
+    const idempDocId = genDocId()
+    docstore.saveDoc({
+      id: idempDocId,
+      title: 'Idempotency Retry Doc',
+      name: 'idemp.md',
+      sourcePath: '',
+      folderId: 'root',
+      sourceFormat: 'md',
+      direction: 'en-zh',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      pct: 0,
+      lastParaIdx: 0,
+      lastParaId: 'p0',
+      offsetRatio: 0,
+      readMask: [],
+      profile: { ...EMPTY_PROFILE },
+      pairsCount: 4,
+      translatedCount: 0,
+      translationStatus: 'pending',
+      pairs: [
+        { id: 'p0', en: 'Network drop retry idempotency paragraph.', zh: '', zhStatus: 'pending' },
+        { id: 'p1', en: 'Explicit HTTP 500 retry new key paragraph.', zh: '', zhStatus: 'pending' },
+        { id: 'p2', en: 'Aborted replay 202 failed rotate key paragraph.', zh: '', zhStatus: 'pending' },
+        { id: 'p3', en: 'Empty 200 content keeps key paragraph.', zh: '', zhStatus: 'pending' }
+      ]
+    })
+
+    await translateDocumentRange(idempDocId, { paraStart: 0, paraEnd: 0 })
+    await translateDocumentRange(idempDocId, { paraStart: 1, paraEnd: 1 })
+    await translateDocumentRange(idempDocId, { paraStart: 2, paraEnd: 2 })
+    await translateDocumentRange(idempDocId, { paraStart: 3, paraEnd: 3 })
+    const afterIdemp = docstore.getDoc(idempDocId)!
+    assert(
+      afterIdemp.pairs[0].zh === '幂等重放成功。' &&
+        seenKeys[0] === seenKeys[1] &&
+        seenKeys[1] === seenKeys[2] &&
+        seenKeys[2] === seenKeys[3] &&
+        seenKeys[3] === seenKeys[4],
+      'network disconnect retry reuses identical X-Idempotency-Key across multi-round 202 polling'
+    )
+    assert(
+      afterIdemp.pairs[1].zh === '500后新键成功。' &&
+        seenKeys[5] !== seenKeys[6],
+      'explicit HTTP 500 retry rotates to a fresh X-Idempotency-Key'
+    )
+    assert(
+      afterIdemp.pairs[2].zh === '202失败后换键成功。' &&
+        seenKeys[7] === seenKeys[8] &&
+        seenKeys[8] !== seenKeys[9],
+      '202 failed replay rotates X-Idempotency-Key and recovers within the retry attempt'
+    )
+    assert(
+      seenKeys[10] === seenKeys[11],
+      'empty 200 response never rotates X-Idempotency-Key to avoid double-charging an already-settled operation'
+    )
+
+    // 验证 202 轮询严格遵守端到端 timeoutMs（300ms 预算内首包 202 后立即终止，不再发超时后请求且不轮换幂等键）
+    const { chat: rawChat, shouldRotateIdempotencyKey } = await import('../../src/main/services/llm.ts')
+    const keysBeforeBudget = seenKeys.length
+    const budgetStart = Date.now()
+    let budgetErr: unknown
+    try {
+      await rawChat({
+        messages: [{ role: 'user', content: '202 budget guard' }],
+        feature: 'translate',
+        timeoutMs: 300
+      })
+    } catch (err) {
+      budgetErr = err
+    }
+    const elapsed = Date.now() - budgetStart
+    assert(
+      Boolean(budgetErr) &&
+        seenKeys.length - keysBeforeBudget === 1 &&
+        elapsed < 300 &&
+        !shouldRotateIdempotencyKey(budgetErr),
+      `202 polling enforces end-to-end timeoutMs without extra overdue request or key rotation (reqs=${seenKeys.length - keysBeforeBudget}, elapsed=${elapsed}ms)`
+    )
+  } finally {
+    commercial.setConfig({ aiMode: 'byok' })
+    idempServer.closeAllConnections()
+    await new Promise<void>((resolve) => idempServer.close(() => resolve()))
+  }
 
   console.log('\nALL TRANSLATION PIPELINE SMOKE TESTS PASSED')
 } finally {

@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron'
 import { existsSync, readFileSync, statSync, unlinkSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import { getAppErrorCode } from '@shared/appErrors'
 import { resolveDocPdfPath } from '@shared/formats'
@@ -15,10 +15,14 @@ import { remapAnnotationsForPdfPageRotation, type PdfPageRotationRemapInput } fr
 import * as store from '../storage/docstore'
 import { getTranslateConcurrency, getTranslationBehavior } from '../storage/settings'
 import {
+  getCachedProfile,
+  getCachedSentencesTranslation,
   getCachedTranslation,
   glossaryHash,
   normalizeCacheText,
-  setCachedTranslation
+  setCachedProfile,
+  setCachedTranslation,
+  termMatchesSource
 } from './translationCache'
 import { convertDocumentForImport } from './converter'
 import { formatImportErrorMessage, recordImportError, type ImportLogStage } from './importLog'
@@ -30,6 +34,8 @@ import {
   isNonRetryableLlmError,
   isRateLimitError,
   isUntranslatableText,
+  sampleTextForProfile,
+  shouldRotateIdempotencyKey,
   splitSentences,
   translateLabels,
   translateParagraph,
@@ -40,7 +46,11 @@ import {
 const DEFAULT_BATCH_MAX_PAIRS = 8
 const DEFAULT_BATCH_MAX_CHARS = 1800
 const DEFAULT_BATCH_MAX_SENTENCES = 24
+const WARMED_BATCH_MAX_PAIRS = 12
+const WARMED_BATCH_MAX_CHARS = 2800
+const WARMED_BATCH_MAX_SENTENCES = 32
 const FIGURE_LABEL_CHUNK_SIZE = 60
+const FIGURE_TEXT_CACHE_SCOPE = 'figure-text'
 const MAX_IMPORT_FILE_BYTES = 150 * 1024 * 1024
 
 /** 按 docId 去重，避免同一文档在后台导入队列或续翻时被并发重复翻译 */
@@ -382,8 +392,16 @@ async function ensureDocProfile(
     return true
   }
   try {
-    emit(doc.id, 'profile', 15, '正在通读全文并生成文档概览…', doc.translatedCount, doc.pairsCount)
-    doc.profile = await generateProfile(paragraphs.join('\n\n'), controller.signal)
+    const fullText = paragraphs.join('\n\n')
+    const sampled = sampleTextForProfile(fullText)
+    const cachedProfile = getCachedProfile(sampled)
+    if (cachedProfile) {
+      doc.profile = cachedProfile
+    } else {
+      emit(doc.id, 'profile', 15, '正在通读全文并生成文档概览…', doc.translatedCount, doc.pairsCount)
+      doc.profile = await generateProfile(fullText, controller.signal)
+      setCachedProfile(sampled, doc.profile)
+    }
     if (
       !store.patchDoc(doc.id, (latest) => {
         latest.profile = doc.profile
@@ -391,9 +409,15 @@ async function ensureDocProfile(
     ) {
       return false
     }
-    emit(doc.id, 'profile', 25, `文档概览已生成：${doc.profile.domain}`, doc.translatedCount, doc.pairsCount, {
-      profile: doc.profile
-    })
+    emit(
+      doc.id,
+      'profile',
+      25,
+      `${cachedProfile ? '命中文档概览缓存' : '文档概览已生成'}：${doc.profile.domain}`,
+      doc.translatedCount,
+      doc.pairsCount,
+      { profile: doc.profile }
+    )
     return true
   } catch (err) {
     if (controller.signal.aborted || isAbortError(err)) {
@@ -460,21 +484,40 @@ export async function rebuildPdfLayout(docId: string): Promise<DocData | null> {
     const extracted = await extractPdfText(pdfPath)
     const oldByKey = new Map<string, ParaPair>()
     for (const p of doc.pairs) {
-      const key = `${p.bbox?.page ?? ''}|${p.en}`
+      const kind = p.layoutType === 'figure-text' ? FIGURE_TEXT_CACHE_SCOPE : 'body'
+      const key = `${p.bbox?.page ?? ''}|${kind}|${p.en}`
       const existing = oldByKey.get(key)
       if (!existing || (existing.zhStatus !== 'done' && p.zhStatus === 'done')) {
         oldByKey.set(key, p)
       }
     }
+    const profile = doc.profile ?? EMPTY_PROFILE
+    const behavior = getTranslationBehavior()
     const pairs = (extracted.pairs ?? []).map((p, i) => {
-      const old = oldByKey.get(`${p.bbox?.page ?? ''}|${p.en}`)
-      return {
-        ...p,
-        id: `p${i}`,
-        zh: old?.zh ?? '',
-        zhStatus: old?.zhStatus ?? 'pending' as const,
-        ...(old?.sentences ? { sentences: old.sentences } : {})
+      const kind = p.layoutType === 'figure-text' ? FIGURE_TEXT_CACHE_SCOPE : 'body'
+      const old = oldByKey.get(`${p.bbox?.page ?? ''}|${kind}|${p.en}`)
+      if (old && old.zhStatus === 'done') {
+        return {
+          ...p,
+          id: `p${i}`,
+          zh: old.zh,
+          zhStatus: 'done' as const,
+          ...(old.sentences ? { sentences: old.sentences } : {})
+        }
       }
+      if (isUntranslatableText(p.en)) {
+        return { ...p, id: `p${i}`, zh: p.en.trim(), zhStatus: 'done' as const }
+      }
+      const cachedSentences = findCachedPairSentences(p, profile, behavior)
+      if (cachedSentences) {
+        if (p.layoutType === 'figure-text') {
+          return { ...p, id: `p${i}`, zh: cachedSentences[0], zhStatus: 'done' as const }
+        }
+        const pairCopy: ParaPair = { ...p, id: `p${i}` }
+        applyTranslationResult(pairCopy, { sentences: cachedSentences })
+        return pairCopy
+      }
+      return { ...p, id: `p${i}`, zh: '', zhStatus: 'pending' as const }
     })
     const pending = pairs.filter((p) => p.zhStatus !== 'done').length
     return store.patchDoc(docId, (latest) => {
@@ -556,7 +599,8 @@ export async function rotatePdfPage(
       const oldPagePairs = latest.pairs.filter((p) => p.bbox?.page === page)
       const oldByKey = new Map<string, ParaPair>()
       for (const p of oldPagePairs) {
-        const key = `${page}|${p.en}`
+        const kind = p.layoutType === 'figure-text' ? FIGURE_TEXT_CACHE_SCOPE : 'body'
+        const key = `${page}|${kind}|${p.en}`
         const existing = oldByKey.get(key)
         if (!existing || (existing.zhStatus !== 'done' && p.zhStatus === 'done')) {
           oldByKey.set(key, p)
@@ -573,7 +617,8 @@ export async function rotatePdfPage(
       const seq = { value: Math.max(maxNum, latest.pairs.length) }
 
       const nextPagePairs: ParaPair[] = extracted.pairs.map((rawPair) => {
-        const old = oldByKey.get(`${page}|${rawPair.en}`)
+        const kind = rawPair.layoutType === 'figure-text' ? FIGURE_TEXT_CACHE_SCOPE : 'body'
+        const old = oldByKey.get(`${page}|${kind}|${rawPair.en}`)
         const id = old && !usedIds.has(old.id) ? (usedIds.add(old.id), old.id) : nextUniquePairId(usedIds, seq)
         if (old && old.zhStatus === 'done') {
           return {
@@ -587,22 +632,14 @@ export async function rotatePdfPage(
         if (isUntranslatableText(rawPair.en)) {
           return { ...rawPair, id, zh: rawPair.en.trim(), zhStatus: 'done' as const }
         }
-        const cached = getCachedTranslation(
-          rawPair.en,
-          behavior.style,
-          glossaryHash(profile.keyTerms, rawPair.en),
-          behavior.customPrompt
-        )
-        if (cached !== undefined) {
-          const cachedSentences = parseCachedSentences(cached)
+        const cachedSentences = findCachedPairSentences(rawPair, profile, behavior)
+        if (cachedSentences) {
           if (rawPair.layoutType === 'figure-text') {
-            const zh = cachedSentences.join(' ').trim()
-            if (zh) return { ...rawPair, id, zh, zhStatus: 'done' as const }
-          } else {
-            const pairCopy: ParaPair = { ...rawPair, id }
-            applyTranslationResult(pairCopy, { sentences: cachedSentences })
-            return pairCopy
+            return { ...rawPair, id, zh: cachedSentences[0], zhStatus: 'done' as const }
           }
+          const pairCopy: ParaPair = { ...rawPair, id }
+          applyTranslationResult(pairCopy, { sentences: cachedSentences })
+          return pairCopy
         }
         return { ...rawPair, id, zh: '', zhStatus: 'pending' as const }
       })
@@ -709,15 +746,19 @@ export interface TranslationBatchOptions {
   maxSentencesPerBatch?: number
 }
 
-/** 按阅读顺序将待翻译段落打包为上下文连续的批次，控制每批段数、字数与句数上限 */
+/** 按阅读顺序将待翻译段落打包为上下文连续的批次；默认首屏首批小体积预热，后续批次适度放大以降低尾块 miss 与协议开销 */
 export function buildTranslationBatches(
   pairs: readonly ParaPair[],
   pendingIndices: readonly number[],
   options: TranslationBatchOptions = {}
 ): number[][] {
-  const maxPairs = Math.max(1, options.maxPairsPerBatch ?? DEFAULT_BATCH_MAX_PAIRS)
-  const maxChars = Math.max(200, options.maxCharsPerBatch ?? DEFAULT_BATCH_MAX_CHARS)
-  const maxSentences = Math.max(1, options.maxSentencesPerBatch ?? DEFAULT_BATCH_MAX_SENTENCES)
+  const hasExplicitLimits =
+    options.maxPairsPerBatch !== undefined ||
+    options.maxCharsPerBatch !== undefined ||
+    options.maxSentencesPerBatch !== undefined
+  const firstMaxPairs = Math.max(1, options.maxPairsPerBatch ?? DEFAULT_BATCH_MAX_PAIRS)
+  const firstMaxChars = Math.max(200, options.maxCharsPerBatch ?? DEFAULT_BATCH_MAX_CHARS)
+  const firstMaxSentences = Math.max(1, options.maxSentencesPerBatch ?? DEFAULT_BATCH_MAX_SENTENCES)
 
   const batches: number[][] = []
   let current: number[] = []
@@ -729,6 +770,10 @@ export function buildTranslationBatches(
     if (!pair) continue
     const chars = pair.en.length
     const sentCount = Math.max(1, splitSentences(pair.en).length)
+    const useWarmedLimits = !hasExplicitLimits && batches.length >= 1
+    const maxPairs = useWarmedLimits ? WARMED_BATCH_MAX_PAIRS : firstMaxPairs
+    const maxChars = useWarmedLimits ? WARMED_BATCH_MAX_CHARS : firstMaxChars
+    const maxSentences = useWarmedLimits ? WARMED_BATCH_MAX_SENTENCES : firstMaxSentences
 
     if (
       current.length > 0 &&
@@ -917,6 +962,40 @@ function parseCachedSentences(cached: string): string[] {
   }
 }
 
+/** 查询段落对应的本地翻译记忆（图内标签按独立 scope 隔离；正文优先整段命中，未命中再尝试逐句拼回） */
+function findCachedPairSentences(
+  pair: Pick<ParaPair, 'en' | 'layoutType'>,
+  profile: DocData['profile'],
+  behavior: ReturnType<typeof getTranslationBehavior>
+): string[] | undefined {
+  const keyTerms = (profile ?? EMPTY_PROFILE).keyTerms
+  if (pair.layoutType === 'figure-text') {
+    const cached = getCachedTranslation(
+      pair.en,
+      behavior.style,
+      glossaryHash(keyTerms, pair.en),
+      behavior.customPrompt,
+      FIGURE_TEXT_CACHE_SCOPE
+    )
+    if (cached === undefined) return undefined
+    const zh = parseCachedSentences(cached).join(' ').trim()
+    return zh ? [zh] : undefined
+  }
+  const cached = getCachedTranslation(
+    pair.en,
+    behavior.style,
+    glossaryHash(keyTerms, pair.en),
+    behavior.customPrompt
+  )
+  if (cached !== undefined) return parseCachedSentences(cached)
+  return getCachedSentencesTranslation(
+    splitSentences(pair.en),
+    behavior.style,
+    keyTerms,
+    behavior.customPrompt
+  )
+}
+
 function groupDuplicateIndices(
   pairs: readonly ParaPair[],
   indices: readonly number[]
@@ -961,6 +1040,19 @@ function applyTranslationResult(
       JSON.stringify(result.sentences),
       resolved.customPrompt
     )
+    // 同步写入单句级缓存，版面重建或段落合并拆分时仍可按句复用，避免整段重翻
+    if (pair.sentences && pair.sentences.length > 1) {
+      for (const item of pair.sentences) {
+        if (!item.en.trim() || !item.zh.trim() || isUntranslatableText(item.en)) continue
+        setCachedTranslation(
+          item.en,
+          resolved.style,
+          glossaryHash(profile.keyTerms, item.en),
+          JSON.stringify([item.zh]),
+          resolved.customPrompt
+        )
+      }
+    }
   }
 }
 
@@ -1095,18 +1187,13 @@ async function runTranslateRemaining(doc: DocData, range?: TranslationRange): Pr
   const uncachedIndices: number[] = []
   for (const idx of pendingIndices) {
     const pair = doc.pairs[idx]
-    const cached = getCachedTranslation(
-      pair.en,
-      behavior.style,
-      glossaryHash(profile.keyTerms, pair.en),
-      behavior.customPrompt
-    )
-    if (cached === undefined) {
-      uncachedIndices.push(idx)
+    const cachedSentences = findCachedPairSentences(pair, profile, behavior)
+    if (cachedSentences) {
+      applyTranslationResult(pair, { sentences: cachedSentences })
+      cachedIndices.push(idx)
       continue
     }
-    applyTranslationResult(pair, { sentences: parseCachedSentences(cached) })
-    cachedIndices.push(idx)
+    uncachedIndices.push(idx)
   }
   if (cachedIndices.length > 0 && !commitPairs(cachedIndices, `命中翻译记忆 ${cachedIndices.length} 段`)) return
 
@@ -1243,7 +1330,7 @@ async function translateBatchWithFallback(
 
   try {
     const output = await retryTransient(
-      () => translateParagraphBatch(items, profile ?? EMPTY_PROFILE, signal),
+      (idempotencyKey) => translateParagraphBatch(items, profile ?? EMPTY_PROFILE, signal, idempotencyKey),
       notifyRateLimit,
       true,
       signal
@@ -1315,20 +1402,12 @@ async function translateFigureLabels(
       skippedIndices.push(i)
       return
     }
-    const cached = getCachedTranslation(
-      p.en,
-      behavior.style,
-      glossaryHash(effectiveProfile.keyTerms, p.en),
-      behavior.customPrompt
-    )
-    if (cached !== undefined) {
-      const cachedText = parseCachedSentences(cached).join(' ').trim()
-      if (cachedText) {
-        p.zh = cachedText
-        p.zhStatus = 'done'
-        cachedIndices.push(i)
-        return
-      }
+    const cachedSentences = findCachedPairSentences(p, effectiveProfile, behavior)
+    if (cachedSentences) {
+      p.zh = cachedSentences[0]
+      p.zhStatus = 'done'
+      cachedIndices.push(i)
+      return
     }
     pendingIndices.push(i)
   })
@@ -1367,7 +1446,7 @@ async function translateFigureLabels(
         if (isDeleted()) return
         try {
           const out = await retryTransient(
-            () => translateLabels(items.map((i) => doc.pairs[i].en), effectiveProfile, signal),
+            (idempotencyKey) => translateLabels(items.map((i) => doc.pairs[i].en), effectiveProfile, signal, idempotencyKey),
             controls.notifyRateLimit,
             true,
             signal
@@ -1386,7 +1465,8 @@ async function translateFigureLabels(
                 behavior.style,
                 glossaryHash(effectiveProfile.keyTerms, doc.pairs[i].en),
                 JSON.stringify([zh]),
-                behavior.customPrompt
+                behavior.customPrompt,
+                FIGURE_TEXT_CACHE_SCOPE
               )
             }
             const dups = duplicatesByPrimary.get(i)
@@ -1446,14 +1526,15 @@ async function waitForTransientRetry(
   })
 }
 
-/** 对瞬时网络/限流错误做一次短暂重试；遇致命错误（或显式跳过格式错误时）立即抛出。 */
+/** 对瞬时网络/限流错误做一次短暂重试；超时/断连重试复用同幂等键防托管重复扣费，明确 HTTP 错误则换新键重试。 */
 async function retryTransient<T>(
-  fn: () => Promise<T>,
+  fn: (idempotencyKey: string) => Promise<T>,
   notifyRateLimit?: (delayMs?: number) => void,
   skipFormatError = false,
   signal?: AbortSignal
 ): Promise<T> {
   let lastErr: unknown
+  let idempotencyKey = randomUUID()
   for (let attempt = 0; attempt < 2; attempt++) {
     if (signal?.aborted) {
       const abortErr = new Error('已取消生成')
@@ -1461,12 +1542,16 @@ async function retryTransient<T>(
       throw abortErr
     }
     try {
-      return await fn()
+      return await fn(idempotencyKey)
     } catch (err) {
       if (isNonRetryableLlmError(err) || (skipFormatError && err instanceof BatchFormatError)) {
         throw err
       }
       lastErr = err
+      // 收到明确 HTTP 错误码或空响应说明服务端已返回终态，需换新幂等键；网络超时/断连或 202 仍在执行则保留原键以复用已结算结果
+      if (shouldRotateIdempotencyKey(err)) {
+        idempotencyKey = randomUUID()
+      }
       if (attempt === 0) await waitForTransientRetry(err, attempt, notifyRateLimit, signal)
     }
   }
@@ -1480,11 +1565,12 @@ function translatePairWithRetry(
   signal?: AbortSignal
 ): Promise<Awaited<ReturnType<typeof translateParagraph>>> {
   return retryTransient(
-    () =>
+    (idempotencyKey) =>
       translateParagraph(pair.en, profile ?? EMPTY_PROFILE, {
         layoutType: pair.layoutType,
         origin: pair.origin,
-        signal
+        signal,
+        idempotencyKey
       }),
     notifyRateLimit,
     false,
@@ -1634,7 +1720,10 @@ export async function updateDocGlossaryAndRetranslate(
   }
   const affected = doc.pairs
     .map((pair, index) => ({ pair, index }))
-    .filter(({ pair }) => changedTerms.some((term) => pair.en.toLocaleLowerCase().includes(term.en.toLocaleLowerCase())))
+    .filter(({ pair }) => {
+      const normalized = normalizeCacheText(pair.en).toLocaleLowerCase()
+      return changedTerms.some((term) => termMatchesSource(normalized, term.en.toLocaleLowerCase()))
+    })
     .map(({ index }) => index)
   store.patchDoc(docId, (latest) => {
     latest.profile = { ...(latest.profile ?? EMPTY_PROFILE), keyTerms: terms }

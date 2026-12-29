@@ -18,7 +18,7 @@ import {
 } from '@renderer/core/readerHelpers'
 import { lemmatize } from '@renderer/core/lemmatize'
 import { isSampleDocId } from '@renderer/core/sampleReaderSandbox'
-import { lookupLocalDict } from '@renderer/data/dict'
+import { findSavedWordDefinition, lookupLocalDict } from '@renderer/data/dict'
 import { commercialState, store } from '@renderer/stores/app'
 import { prefs } from '@renderer/stores/preferences'
 import { toast } from '@renderer/utils/toast'
@@ -159,10 +159,9 @@ export function useReaderWordLookup(options: UseReaderWordLookupOptions) {
 
   /** 先查当前文档，再复用所有文档的有释义词条，词形候选由 lemmatize 统一处理。 */
   function findWordInAllDocs(word: string): WordItem | undefined {
-    const candidates = new Set(lemmatize(word).map(normalizeWordText))
     const current = findWordInCurrentDoc(word)
     if (current?.def) return current
-    return store.words.find((v) => candidates.has(normalizeWordText(v.word)) && Boolean(v.def))
+    return findSavedWordDefinition(store.words, word)
   }
 
   function buildBooksHint(): string {

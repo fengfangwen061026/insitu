@@ -286,6 +286,9 @@ function clearConversation(): void {
 
 function clearDraftQuote(): void {
   draftQuote.value = ''
+  if (activeContext.value.selectedText) {
+    activeContext.value = { ...activeContext.value, selectedText: '' }
+  }
   focusInput()
 }
 

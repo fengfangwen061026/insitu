@@ -57,7 +57,8 @@ function clipPageContext(pageText: string, selectedText: string): string {
   const needle = normalizeForSearch(selectedText).slice(0, 80)
   if (needle) {
     const idx = pageText.toLowerCase().indexOf(needle.slice(0, 32))
-    if (idx >= 0) {
+    // 选区位于固定页头窗口内时始终保持页头截断，避免同页换词导致整页窗口漂移击穿前缀缓存
+    if (idx >= 0 && idx + needle.length > MAX_PAGE_CONTEXT_CHARS) {
       const half = Math.floor(MAX_PAGE_CONTEXT_CHARS / 2)
       const start = Math.max(0, idx - half)
       const end = Math.min(pageText.length, start + MAX_PAGE_CONTEXT_CHARS)

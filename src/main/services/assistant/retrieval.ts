@@ -202,11 +202,13 @@ export function buildDocContext(
   const notesBuilt = formatAnnotationsBlock(annotations)
   const notesSuffix = notesBuilt.included > 0 ? ` + ${notesBuilt.included} 条精读笔记` : ''
   const effectiveBudget = Math.max(10_000, charBudget - notesBuilt.block.length)
+  // 全量 vs 长文档分支采用不随笔记增删波动的固定预算阈值，防止新增笔记导致中篇文档中途跳变模式击穿前缀缓存
+  const fullDocBudget = Math.min(charBudget, Math.max(10_000, charBudget - ANNOTATIONS_BUDGET))
 
   // 先尝试直接全量塞入（短中篇文档最完整；全文放进稳定前缀，动态进度与笔记放到当前轮）
   const fullChunks = validIndices.map((i) => formatPairText(doc.pairs[i], i, false))
   const fullJoined = fullChunks.join('\n\n')
-  if (fullJoined.length <= effectiveBudget) {
+  if (fullJoined.length <= fullDocBudget) {
     const stableContextBlock = [
       staticMetaLine,
       formatProfileBlock(doc.profile),
@@ -430,11 +432,12 @@ export function buildKnowledgeBaseContext(
 
   const parsed = tokenizeQuery(query)
 
-  // 1) 构建静态的知识库文档目录地图（剥离动态阅读/翻译进度以保持 system 前缀稳定）
+  // 1) 构建静态的知识库文档目录地图（按创建时间与 ID 稳定排序，避免阅读滚动更新 updatedAt 重排 [D1..Dn] 击穿前缀缓存）
+  const stableDocs = [...docs].sort((a, b) => (a.createdAt - b.createdAt) || a.id.localeCompare(b.id))
   const catalogLines: string[] = []
   let catalogChars = 0
-  for (let dIdx = 0; dIdx < docs.length; dIdx++) {
-    const doc = docs[dIdx]
+  for (let dIdx = 0; dIdx < stableDocs.length; dIdx++) {
+    const doc = stableDocs[dIdx]
     const fallbackLead = doc.pairs
       .filter((p) => p.layoutType !== 'figure-text' && (p.zh.trim() || p.en.trim()))
       .slice(0, 2)
@@ -450,7 +453,7 @@ export function buildKnowledgeBaseContext(
   领域：${doc.profile?.domain || '未定位'}｜段数：${doc.pairs.length}
   概述：${summary}${terms ? `\n  术语：${terms}` : ''}`
     if (catalogChars + entry.length > KB_CATALOG_BUDGET && catalogLines.length > 0) {
-      catalogLines.push(`……（其余 ${docs.length - dIdx} 篇文档未展开目录）`)
+      catalogLines.push(`……（其余 ${stableDocs.length - dIdx} 篇文档未展开目录）`)
       break
     }
     catalogLines.push(entry)

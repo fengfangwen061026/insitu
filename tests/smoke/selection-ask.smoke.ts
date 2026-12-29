@@ -194,6 +194,51 @@ async function run(): Promise<void> {
     secondQuoteMessages[0].content === sys,
     'system prompt stays byte-identical when selecting another quote on the same PDF page'
   )
+
+  // 3b-2. 超长单页（>14K 字符）：中间锚点位于 7K~14K 时固定使用页头窗口保前缀一致，尾部锚点超过 14K 时居中截断保上下文
+  const earlyFiller = 'Early page filler sentence. '.repeat(350) // ~9,800 chars
+  const midFiller = 'Middle page filler sentence. '.repeat(250) // ~7,250 chars
+  const hugeEn = `Early anchor alpha phrase. ${earlyFiller} Middle anchor beta phrase. ${midFiller} Late anchor gamma phrase. ${'Trailing page text. '.repeat(120)}`
+  const midOffset = hugeEn.indexOf('Middle anchor beta phrase.')
+  const lateOffset = hugeEn.indexOf('Late anchor gamma phrase.')
+  assert(midOffset > 7_000 && midOffset < 13_500 && lateOffset > 15_000, 'oversized page test anchors span head and overflow regions')
+  const hugePageDoc: DocData = {
+    ...pdfDoc,
+    id: 'doc_huge_page',
+    pairs: [
+      {
+        id: 'h0',
+        en: hugeEn,
+        zh: '',
+        zhStatus: 'pending',
+        bbox: { x: 40, y: 700, width: 500, height: 100, page: 1 }
+      }
+    ]
+  }
+  const hugeEarlyA = resolveSelectionContext(hugePageDoc, {
+    selectedText: 'Early anchor alpha phrase.',
+    sourceSide: 'en',
+    pageNumber: 1
+  })
+  const hugeEarlyB = resolveSelectionContext(hugePageDoc, {
+    selectedText: 'Middle anchor beta phrase.',
+    sourceSide: 'en',
+    pageNumber: 1
+  })
+  const hugeLate = resolveSelectionContext(hugePageDoc, {
+    selectedText: 'Late anchor gamma phrase.',
+    sourceSide: 'en',
+    pageNumber: 1
+  })
+  assert(
+    hugeEarlyA.pageText === hugeEarlyB.pageText &&
+      hugeEarlyA.pageText.includes('Middle anchor beta phrase.') &&
+      !hugeEarlyA.pageText.includes('Late anchor gamma phrase.') &&
+      hugeLate.pageText !== hugeEarlyA.pageText &&
+      hugeLate.pageText.includes('Late anchor gamma phrase.') &&
+      hugeLate.pageText.includes('本页前文已省略'),
+    'oversized page keeps head slice stable for 7K-14K selections while centering >14K selections'
+  )
   const fallbackQuoteTurn1 = buildSelectionAskMessages(pdfCtxSecondQuote, [
     { role: 'user', content: '解释这一句' }
   ])

@@ -9,7 +9,7 @@ import {
   formatWordTime,
   getFolderPath
 } from '@shared/wordbooks'
-import { DICT } from '@renderer/data/dict'
+import { findSavedWordDefinition, lookupLocalDict } from '@renderer/data/dict'
 import { cleanIpcError, commercialState, openSettingsPage, store, ui } from '@renderer/stores/app'
 import { toast } from '@renderer/utils/toast'
 import AppIcon from '@renderer/components/AppIcon.vue'
@@ -92,11 +92,21 @@ async function lookupInWordModal(): Promise<void> {
   }
   wordModal.error = ''
   wordModal.errorCode = undefined
-  const dictHit = DICT[cleanWord]
+  const dictHit = lookupLocalDict(cleanWord)
   if (dictHit) {
     wordModal.phon = dictHit.phon
+    wordModal.pos = dictHit.pos || wordModal.pos
     wordModal.def = dictHit.def
     toast('已从内置词典补全释义')
+    return
+  }
+  const savedHit = findSavedWordDefinition(store.words, cleanWord, wordModal.editingId || undefined)
+  if (savedHit) {
+    wordModal.phon = savedHit.phon || wordModal.phon
+    wordModal.pos = savedHit.pos || wordModal.pos
+    wordModal.def = savedHit.def
+    wordModal.eg = wordModal.eg || savedHit.eg
+    toast('已从单词本复用释义')
     return
   }
   wordModal.lookingUp = true

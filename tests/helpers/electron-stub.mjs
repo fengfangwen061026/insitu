@@ -13,12 +13,21 @@ export class BrowserWindow {
   }
   destroy() {}
 }
+const appListeners = new Map()
 export const app = {
   getPath: () => process.env.READER_TEST_USER_DATA || join(tmpdir(), 'reader-test'),
   getAppPath: () => process.cwd(),
   getVersion: () => '0.0.1',
   isPackaged: false,
   isReady: () => false,
+  on: (event, listener) => {
+    const list = appListeners.get(event) || []
+    list.push(listener)
+    appListeners.set(event, list)
+  },
+  emit: (event, ...args) => {
+    for (const listener of [...(appListeners.get(event) || [])]) listener(...args)
+  },
   commandLine: {
     appendSwitch: () => {}
   },

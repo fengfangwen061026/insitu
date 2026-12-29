@@ -1,4 +1,5 @@
 import { app, net } from 'electron'
+import { randomUUID } from 'node:crypto'
 import {
   AppCodedError,
   getAppErrorCode,
@@ -32,6 +33,8 @@ export interface ChatOptions {
   temperature?: number
   maxTokens?: number
   feature?: HostedLlmFeature
+  /** 可选托管幂等键：网络超时重试时透传同一键以复用服务端已结算结果，防止重复扣费 */
+  idempotencyKey?: string
   /** 开启模型深度思考（托管模式走 X-Insitu-Feature；BYOK 模式按兼容协议透传并在 400 不支持时自动回退） */
   thinking?: boolean
   signal?: AbortSignal
@@ -103,7 +106,8 @@ export class LlmHttpError extends Error {
     status: number,
     message: string,
     retryAfterMs?: number,
-    readonly hosted = false
+    readonly hosted = false,
+    readonly rotateIdempotencyKey = true
   ) {
     super(message)
     this.name = 'LlmHttpError'
@@ -111,6 +115,11 @@ export class LlmHttpError extends Error {
     this.retryAfterMs = retryAfterMs
     this.appCode = resolveLlmHttpErrorCode(status, hosted)
   }
+}
+
+/** 仅当服务端明确返回未结算终态 HTTP 错误时才轮换幂等键；网络断连/超时/202 仍在执行中/已返回 200 空正文均不轮换，防止重复扣费 */
+export function shouldRotateIdempotencyKey(err: unknown): boolean {
+  return err instanceof LlmHttpError && err.rotateIdempotencyKey
 }
 
 export function isRateLimitError(err: unknown): boolean {
@@ -237,7 +246,14 @@ function isLocalLoopbackEndpoint(baseUrl: string): boolean {
 
 function resolveLlmTarget(opts: ChatOptions): ResolvedLlmTarget {
   if (getAiMode() === 'hosted') {
-    return { endpoint: '', model: 'insitu-default', key: '', modelKey: '', timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, hosted: hostedOperation(opts.feature) }
+    return {
+      endpoint: '',
+      model: 'insitu-default',
+      key: '',
+      modelKey: '',
+      timeoutMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      hosted: hostedOperation(opts.feature, opts.idempotencyKey)
+    }
   }
   const { baseUrl, model, key, keyNeedsReentry, timeoutMs } = loadLlmConfig()
   const configuredBaseUrl = opts.baseUrl ?? baseUrl
@@ -268,9 +284,11 @@ async function fetchCompletions(
   opts: ChatOptions,
   stream: boolean,
   includeTemperature: boolean,
-  includeThinking = false
+  includeThinking = false,
+  timeoutOverrideMs?: number
 ): Promise<{ res: Response; resetIdleTimer: () => void; cleanup: () => void; wasTimedOut: () => boolean }> {
-  const { endpoint, model: mdl, key, timeoutMs, hosted } = target
+  const { endpoint, model: mdl, key, hosted } = target
+  const effectiveTimeoutMs = Math.max(1, timeoutOverrideMs ?? target.timeoutMs)
   const controller = new AbortController()
   let timedOut = false
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -280,7 +298,7 @@ async function fetchCompletions(
     timer = setTimeout(() => {
       timedOut = true
       controller.abort()
-    }, timeoutMs)
+    }, effectiveTimeoutMs)
   }
 
   const onExternalAbort = (): void => {
@@ -334,12 +352,12 @@ async function fetchCompletions(
       signal: controller.signal
     }
     const res = hosted ? await hosted.fetch(requestInit, controller.signal) : await fetchFn(endpoint, requestInit)
-    resetIdleTimer()
+    if (stream) resetIdleTimer()
     return { res, resetIdleTimer, cleanup, wasTimedOut: () => timedOut }
   } catch (err) {
     cleanup()
     if (err instanceof CommercialError && err.status === 401) throw hostedAuthError()
-    throw formatNetworkError(err, timedOut, timeoutMs, Boolean(hosted))
+    throw formatNetworkError(err, timedOut, target.timeoutMs, Boolean(hosted))
   }
 }
 
@@ -392,39 +410,110 @@ function syncHostedBalance(target: ResolvedLlmTarget, res: Response, embedded: u
   target.hosted.balanceChanged(Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined)
 }
 
+const POLL_202_DELAYS_MS = [600, 1000, 1500, 2000, 2500, 3000, 3000, 3000]
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    const abortErr = new Error('已取消生成')
+    abortErr.name = 'AbortError'
+    return Promise.reject(abortErr)
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      const abortErr = new Error('已取消生成')
+      abortErr.name = 'AbortError'
+      reject(abortErr)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /** OpenAI 兼容协议的 chat/completions 客户端（任何兼容 provider 通用） */
 export async function chat(opts: ChatOptions): Promise<string> {
-  const target = resolveLlmTarget(opts)
+  let target = resolveLlmTarget(opts)
   const timeoutMs = target.timeoutMs
   const retryState = {
     includeTemp: !target.hosted && !modelsWithoutTemperature.has(target.modelKey),
     includeThinking: Boolean(opts.thinking) && !target.hosted && !modelsWithoutThinking.has(target.modelKey)
   }
-  for (let attempt = 0; attempt < 3; attempt++) {
+  let paramRetries = 0
+  let poll202Count = 0
+  let rotatedFailed202 = false
+  const deadline = Date.now() + timeoutMs
+
+  while (true) {
+    const remainingBeforeFetch = deadline - Date.now()
+    if (remainingBeforeFetch <= 0) {
+      throw formatNetworkError(new Error('timeout'), true, timeoutMs, Boolean(target.hosted))
+    }
     const { res, cleanup, wasTimedOut } = await fetchCompletions(
       target,
       opts,
       false,
       retryState.includeTemp,
-      retryState.includeThinking
+      retryState.includeThinking,
+      remainingBeforeFetch
     )
+    let pending202DelayMs = 0
     try {
       if (!res.ok) {
         const body = await res.text().catch(() => '')
-        if (handleUnsupportedParamRetry(target, res.status, body, retryState)) continue
+        if (paramRetries < 2 && handleUnsupportedParamRetry(target, res.status, body, retryState)) {
+          paramRetries++
+          continue
+        }
         throw completionError(target, res, body)
       }
       const data = (await res.json()) as {
+        status?: unknown
         headers?: unknown
         choices?: { message?: { content?: unknown }; text?: unknown }[]
       }
-      syncHostedBalance(target, res, data.headers)
-      const rawContent =
-        extractMessageContent(data.choices?.[0]?.message?.content) ||
-        (typeof data.choices?.[0]?.text === 'string' ? data.choices[0].text : '')
-      const content = stripThinkingBlocks(rawContent)
-      if (!content) throw new Error('AI 未返回有效内容，请检查模型设置或稍后重试')
-      return content
+      if (res.status === 202) {
+        const opStatus = typeof data.status === 'string' ? data.status : 'unknown'
+        if (opStatus === 'reserved' || opStatus === 'running') {
+          const delayMs = POLL_202_DELAYS_MS[poll202Count]
+          const remainingMs = deadline - Date.now()
+          if (delayMs !== undefined && remainingMs > delayMs) {
+            poll202Count++
+            pending202DelayMs = delayMs
+          } else {
+            throw new LlmHttpError(
+              503,
+              '云端 AI 请求尚未完成，请稍后重试',
+              undefined,
+              Boolean(target.hosted),
+              false
+            )
+          }
+        } else if (opStatus === 'failed' && target.hosted && !rotatedFailed202) {
+          rotatedFailed202 = true
+          poll202Count = 0
+          target = resolveLlmTarget({ ...opts, idempotencyKey: undefined })
+          continue
+        } else {
+          throw new LlmHttpError(
+            503,
+            '云端 AI 请求尚未完成，请稍后重试',
+            undefined,
+            Boolean(target.hosted),
+            opStatus === 'failed'
+          )
+        }
+      } else {
+        syncHostedBalance(target, res, data.headers)
+        const rawContent =
+          extractMessageContent(data.choices?.[0]?.message?.content) ||
+          (typeof data.choices?.[0]?.text === 'string' ? data.choices[0].text : '')
+        const content = stripThinkingBlocks(rawContent)
+        if (!content) throw new Error('AI 未返回有效内容，请检查模型设置或稍后重试')
+        return content
+      }
     } catch (err) {
       if (wasTimedOut() || isAbortError(err)) {
         throw formatNetworkError(err, wasTimedOut(), timeoutMs, Boolean(target.hosted))
@@ -433,8 +522,10 @@ export async function chat(opts: ChatOptions): Promise<string> {
     } finally {
       cleanup()
     }
+    if (pending202DelayMs > 0) {
+      await sleepWithSignal(pending202DelayMs, opts.signal)
+    }
   }
-  throw new Error('AI 请求失败')
 }
 
 /** 流式 chat/completions（SSE）；若服务端不支持流式而直接返回 JSON，则自动无缝回退解析 */
@@ -645,11 +736,14 @@ export async function generateProfile(fullText: string, signal?: AbortSignal): P
   const sampled = sampleTextForProfile(fullText)
   const { model: translateModel } = getTranslationBehavior()
   let lastErr: unknown
+  let idempotencyKey = randomUUID()
   for (let attempt = 0; attempt < 2; attempt++) {
+    let raw = ''
     try {
-      const raw = await chat({
+      raw = await chat({
         feature: 'profile',
         maxTokens: 2048,
+        idempotencyKey,
         messages: [
           { role: 'system', content: PROFILE_PROMPT },
           { role: 'user', content: sampled }
@@ -658,9 +752,17 @@ export async function generateProfile(fullText: string, signal?: AbortSignal): P
         temperature: 0.2,
         ...(signal ? { signal } : {})
       })
-      return normalizeDocProfile(parseJsonLoose(raw))
     } catch (err) {
       if (isNonRetryableLlmError(err)) throw err
+      if (shouldRotateIdempotencyKey(err)) idempotencyKey = randomUUID()
+      lastErr = err
+      continue
+    }
+    try {
+      return normalizeDocProfile(parseJsonLoose(raw))
+    } catch (err) {
+      // 上游已返回 200 但 JSON 损坏时，换新幂等键重跑以免重放坏结果
+      idempotencyKey = randomUUID()
       lastErr = err
     }
   }
@@ -674,8 +776,13 @@ export function splitSentences(text: string): string[] {
   if (!t) return []
   // Markdown 标题整段视为一句
   if (/^#{1,6}\s/.test(t)) return [t]
-  // 缩写保护：Mr. Dr. e.g. 等不参与断句（用占位符替换句点）
-  const guarded = t.replace(/\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Fig|Eq|No)\.\s/g, '$1․ ')
+  // 学术与常见缩写保护：Mr. Dr. Fig. e.g. i.e. et al. Tab. Sec. 等不参与断句（用占位符替换句点）
+  const guarded = t
+    .replace(/\b(e\.g|i\.e)\.\s/gi, (_, abbr: string) => `${abbr.replace(/\./g, '․')}․ `)
+    .replace(
+      /\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|Fig|Figs|Eq|Eqs|No|Nos|Tab|Tabs|Sec|Secs|Ref|Refs|Vol|pp|Ch|App|al|cf|ca|Inc|Ltd|Co|Corp|Dept|Univ|Est|Approx)\.\s/gi,
+      '$1․ '
+    )
   // 按句末标点 + 后续大写开头切分（避免小数、缩写误切）
   const parts = guarded.split(/(?<=[.!?])\s+(?=[A-Z"'(\[])/g)
   return parts
@@ -814,7 +921,14 @@ function buildTranslationSystemPrompt(
   customSection: string,
   taskInstruction: string
 ): string {
-  const terms = profile.keyTerms.map((t) => `${t.en} = ${t.zh}`).join('；')
+  const terms = [...new Set(
+    profile.keyTerms
+      .map((t) => ({ en: t.en.trim(), zh: t.zh.trim() }))
+      .filter((t) => t.en && t.zh)
+      .map((t) => `${t.en} = ${t.zh}`)
+  )]
+    .sort((a, b) => a.toLocaleLowerCase().localeCompare(b.toLocaleLowerCase()))
+    .join('；')
   return `${COMMON_TRANSLATION_RULES}
 【译文风格】${styleRule}${customSection}
 【文档定位】领域：${profile.domain}；文体：${profile.style}；概述：${profile.summary}
@@ -826,7 +940,7 @@ ${taskInstruction}`
 export async function translateParagraph(
   en: string,
   profile: DocProfile,
-  context: { layoutType?: LayoutType; origin?: 'text' | 'ocr'; signal?: AbortSignal } = {}
+  context: { layoutType?: LayoutType; origin?: 'text' | 'ocr'; signal?: AbortSignal; idempotencyKey?: string } = {}
 ): Promise<TranslateResult> {
   if (isUntranslatableText(en)) {
     return { sentences: [en.trim()] }
@@ -834,7 +948,11 @@ export async function translateParagraph(
 
   const behavior = getTranslationBehavior()
   const modelOverride = behavior.model ? { model: behavior.model } : {}
-  const hostedOptions = { feature: 'translate', maxTokens: 1024 } as const
+  const hostedOptions = {
+    feature: 'translate',
+    maxTokens: 1024,
+    ...(context.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {})
+  } as const
   const signalOption = context.signal ? { signal: context.signal } : {}
   const styleRule = resolveTranslationStyleInstruction(behavior.style)
   const customSection = buildCustomTranslationSection(behavior.customPrompt)
@@ -894,7 +1012,7 @@ export async function translateParagraph(
   const firstMatch = tryParseExact(raw)
   if (firstMatch) return firstMatch
 
-  // 句数未对齐时仅重试一次；若仍不对齐但已有完整译文则直接回退整段，避免第 3 次冗余调用
+  // 句数未对齐时仅重试一次（换新幂等键避免重放上次未对齐结果）；若仍不对齐但已有完整译文则直接回退整段，避免第 3 次冗余调用
   const retryRaw = await chat({
     messages: [
       { role: 'system', content: sys },
@@ -905,7 +1023,8 @@ export async function translateParagraph(
     ],
     ...modelOverride,
     ...signalOption,
-    ...hostedOptions,
+    feature: 'translate',
+    maxTokens: 1024,
     temperature: 0.2
   })
   const retryMatch = tryParseExact(retryRaw)
@@ -923,7 +1042,8 @@ export async function translateParagraph(
     ],
     ...modelOverride,
     ...signalOption,
-    ...hostedOptions,
+    feature: 'translate',
+    maxTokens: 1024,
     temperature: 0.3
   })
   return { sentences: [zh.trim()] }
@@ -936,7 +1056,8 @@ export async function translateParagraph(
 export async function translateParagraphBatch(
   items: BatchTranslateItem[],
   profile: DocProfile,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  idempotencyKey?: string
 ): Promise<BatchTranslateOutput> {
   const matched = new Map<number, TranslateResult>()
   if (items.length === 0) return { matched, unmatchedIds: [] }
@@ -955,6 +1076,14 @@ export async function translateParagraphBatch(
     })
     .join('\n\n')
 
+  const totalEnChars = items.reduce((sum, item) => sum + item.en.length, 0)
+  const totalSentences = items.reduce((sum, item) => sum + item.enSentences.length, 0)
+  // 常规/首屏小批保持 2048，预热后的大体积批次按中英压缩比适度放宽上限，避免截断同时控制预扣体积
+  const batchMaxTokens =
+    totalEnChars > 1800 || totalSentences > 24
+      ? Math.min(3584, Math.max(2048, Math.ceil(totalEnChars * 0.9) + items.length * 36))
+      : 2048
+
   const raw = await chat({
     messages: [
       { role: 'system', content: sys },
@@ -962,9 +1091,10 @@ export async function translateParagraphBatch(
     ],
     ...modelOverride,
     feature: 'translate',
-    maxTokens: 2048,
+    maxTokens: batchMaxTokens,
     temperature: 0.25,
-    ...(signal ? { signal } : {})
+    ...(signal ? { signal } : {}),
+    ...(idempotencyKey ? { idempotencyKey } : {})
   })
 
   let parsed: { paragraphs?: unknown; items?: unknown } | unknown[]
@@ -1016,6 +1146,13 @@ export async function translateParagraphBatch(
       matched.set(item.id, { sentences })
       return
     }
+    // 模型已产出完整译文但句数与预切分存在轻微偏差时，直接保留整段译文，避免丢弃 4x 输出再重译 2~3 次
+    const joined = joinTranslatedSegments(sentences)
+    const minReasonableLen = Math.max(4, Math.floor(item.en.trim().length * 0.12))
+    if (joined.length >= minReasonableLen && (sentences.length >= Math.ceil(item.enSentences.length / 2) || joined.length >= Math.floor(item.en.trim().length * 0.22))) {
+      matched.set(item.id, { sentences: [joined] })
+      return
+    }
     unmatchedIds.push(item.id)
   })
 
@@ -1033,7 +1170,8 @@ export async function translateParagraphBatch(
 export async function translateLabels(
   labels: string[],
   profile: DocProfile,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  idempotencyKey?: string
 ): Promise<string[]> {
   if (labels.length === 0) return []
   const behavior = getTranslationBehavior()
@@ -1051,7 +1189,8 @@ export async function translateLabels(
     feature: 'translate',
     maxTokens: 2048,
     temperature: 0.2,
-    ...(signal ? { signal } : {})
+    ...(signal ? { signal } : {}),
+    ...(idempotencyKey ? { idempotencyKey } : {})
   })
   try {
     const parsed = parseJsonLoose(raw) as { items?: unknown }

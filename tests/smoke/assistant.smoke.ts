@@ -342,13 +342,47 @@ assert(
   'long doc keeps stable system prefix identical while isolating per-turn retrieval into dynamicContextBlock'
 )
 const kbCtxQuery2 = buildKnowledgeBaseContext(
-  [{ ...longDoc, pct: 99 }, { ...docB, pct: 50 }],
+  [{ ...docB, pct: 50, updatedAt: Date.now() + 9999 }, { ...longDoc, pct: 99 }],
   '全部知识库',
   '只看 CRISPR-Cas9 细节'
 )
 assert(
   kbCtx.stableContextBlock === kbCtxQuery2.stableContextBlock,
-  'knowledge base catalog prefix stays byte-identical across doc progress and query changes'
+  'knowledge base catalog prefix stays byte-identical across doc order/updatedAt, progress, and query changes'
+)
+
+// 中篇文档（全文长度落在固定全量阈值 12,400 与 charBudget 16,000 之间）：新增大量精读笔记不应触发全量 <-> 长文档跳变
+const midPairs = Array.from({ length: 24 }, (_, i) => ({
+  id: `m${i}`,
+  en: `Medium document paragraph ${i + 1} discussing experimental architecture and trade-offs. `.repeat(4).trim(),
+  zh: `中篇文档第 ${i + 1} 段用于验证固定全量预算阈值在增删精读笔记时不发生模式跳变。`.repeat(5),
+  zhStatus: 'done' as const
+}))
+const midDoc: DocData = {
+  ...docB,
+  id: 'doc_mid',
+  name: 'mid.md',
+  pairs: midPairs,
+  pairsCount: midPairs.length,
+  translatedCount: midPairs.length
+}
+const manyNotes = Array.from({ length: 16 }, (_, i) => ({
+  id: `mn${i}`,
+  docId: midDoc.id,
+  kind: 'highlight' as const,
+  paraIdx: i,
+  color: 'amber' as const,
+  quote: `摘录内容 ${i} `.repeat(14),
+  note: `精读批注 ${i} `.repeat(18),
+  createdAt: i + 1,
+  updatedAt: i + 1
+}))
+const midCtxNoNotes = buildDocContext(midDoc, { read: [], questions: [], nextStart: '', raw: '' }, '第一问', 16_000, [])
+const midCtxManyNotes = buildDocContext(midDoc, { read: [], questions: [], nextStart: '', raw: '' }, '第二问', 16_000, manyNotes)
+assert(
+  midCtxNoNotes.stableContextBlock === midCtxManyNotes.stableContextBlock &&
+    !midCtxNoNotes.stableContextBlock.includes('【文档全文'),
+  'medium doc crossing old dynamic threshold keeps stableContextBlock mode identical even when many annotations are added'
 )
 
 /* ============ 6. Markdown 防 XSS 与基础排版 ============ */

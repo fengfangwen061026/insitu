@@ -1,3 +1,5 @@
+import type { WordItem } from '@shared/types'
+import { normalizeWordText } from '@shared/wordbooks'
 import { lemmatize } from '../core/lemmatize'
 import { lookupOfflineCore } from './offlineDictCore'
 
@@ -40,4 +42,16 @@ export function lookupLocalDict(rawWord: string): DictEntry | undefined {
     }
   }
   return undefined
+}
+
+/** 按词形候选在已有单词本中查找带释义的词条，避免跨文档/单词本补全重复调 AI */
+export function findSavedWordDefinition(
+  words: readonly WordItem[],
+  rawWord: string,
+  excludeId?: string
+): WordItem | undefined {
+  const candidates = new Set(lemmatize(rawWord).map(normalizeWordText))
+  return words.find(
+    (item) => item.id !== excludeId && Boolean(item.def.trim()) && candidates.has(normalizeWordText(item.word))
+  )
 }

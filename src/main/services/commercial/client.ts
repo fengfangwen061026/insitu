@@ -442,10 +442,10 @@ export async function completeExport(input: ExportCompleteInput): Promise<void> 
   }
   tickets.delete(input.jti)
 }
-export function hostedOperation(feature?: HostedLlmFeature) {
+export function hostedOperation(feature?: HostedLlmFeature, operationIdOverride?: string) {
   config()
   const generation = epoch
-  const operationId = randomUUID()
+  const operationId = operationIdOverride?.trim() || randomUUID()
   return {
     fetch: (init: RequestInit, signal: AbortSignal) => {
       const headers = new Headers(init.headers)

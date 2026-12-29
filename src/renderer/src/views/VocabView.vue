@@ -11,11 +11,10 @@ import {
   getFolderPath,
   getWordbookScopeSummary,
   getWordsForWordbook,
-  normalizeWordText,
   resolveWordFolderIdWithLookup
 } from '@shared/wordbooks'
 import { buildAnkiTsv, buildObsidianMarkdown } from '@renderer/core/vocabExport'
-import { DICT } from '@renderer/data/dict'
+import { findSavedWordDefinition, lookupLocalDict } from '@renderer/data/dict'
 import { cleanIpcError, refreshVocab, store, ui } from '@renderer/stores/app'
 import { toast } from '@renderer/utils/toast'
 import AppIcon from '@renderer/components/AppIcon.vue'
@@ -239,15 +238,27 @@ function persistSchedules(): void {
 
 async function enrichWord(item: WordItem): Promise<void> {
   if (enrichingIds.value.has(item.id)) return
-  const norm = normalizeWordText(item.word)
-  const dictHit = DICT[norm]
+  const dictHit = lookupLocalDict(item.word)
   if (dictHit) {
     store.words = await window.electronAPI.wordsUpdate({
       id: item.id,
       phon: item.phon || dictHit.phon,
+      pos: item.pos || dictHit.pos,
       def: dictHit.def
     })
     toast(`已补全「${item.word}」释义`)
+    return
+  }
+  const savedHit = findSavedWordDefinition(store.words, item.word, item.id)
+  if (savedHit) {
+    store.words = await window.electronAPI.wordsUpdate({
+      id: item.id,
+      phon: item.phon || savedHit.phon,
+      pos: item.pos || savedHit.pos,
+      def: savedHit.def,
+      eg: item.eg || savedHit.eg
+    })
+    toast(`已从单词本复用「${item.word}」释义`)
     return
   }
   enrichingIds.value.add(item.id)
