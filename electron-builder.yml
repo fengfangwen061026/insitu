@@ -53,6 +53,7 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: 原页
+  include: resources/installer.nsh
 
 linux:
   icon: resources/icon.png

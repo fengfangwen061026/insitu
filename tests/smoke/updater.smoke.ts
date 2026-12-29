@@ -1,14 +1,15 @@
 // 冒烟测试：双渠道（官网 / GitHub Releases）更新隔离、静默源分流、三档自动更新模式与三平台安装脚本安全校验
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   buildLinuxAppImageSwapScript,
   buildMacDmgSwapScript,
-  buildWindowsNsisUpdateScript,
+  buildWindowsNsisArgs,
   checkForUpdates,
+  cleanupInstalledUpdateDirs,
   compareSemver,
   downloadUpdate,
   getUpdateState,
@@ -24,6 +25,7 @@ import {
   resolveManualMirrors,
   resolveSilentMirrors,
   resolveUpdateChannel,
+  resolveWindowsInstallScope,
   sanitizeError,
   sanitizeFileName,
   selectReleaseAsset,
@@ -209,13 +211,35 @@ assert(
     linuxScript.includes('mv -f "$INCOMING" "$TARGET_APPIMAGE"'),
   'Linux AppImage swap script includes SHA-256 verification and atomic rename'
 )
-const winScript = buildWindowsNsisUpdateScript()
+const winEnv = {
+  LOCALAPPDATA: 'C:\\Users\\Alice\\AppData\\Local',
+  ProgramFiles: 'C:\\Program Files',
+  'ProgramFiles(x86)': 'C:\\Program Files (x86)'
+}
 assert(
-  winScript.includes('Wait-Process') &&
-    winScript.includes('Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256') &&
-    winScript.includes("'/S'") &&
-    winScript.includes("'--force-run'"),
-  'Windows NSIS update script includes process wait, SHA-256 verification and silent flags'
+  resolveWindowsInstallScope('C:\\Users\\Alice\\AppData\\Local\\Programs\\bilingual-reader\\原页.exe', winEnv) ===
+    '/currentuser',
+  'detects per-user Windows install under LOCALAPPDATA'
+)
+assert(
+  resolveWindowsInstallScope('C:\\Program Files\\bilingual-reader\\原页.exe', winEnv) === '/allusers',
+  'detects per-machine Windows install under Program Files'
+)
+assert(
+  resolveWindowsInstallScope('D:\\Apps\\bilingual-reader\\原页.exe', winEnv) === '',
+  'leaves custom-drive Windows install scope for NSIS registry detection'
+)
+assert(
+  buildWindowsNsisArgs(true, '/currentuser').join(' ') === '--updated /S /currentuser --force-run',
+  'builds Windows NSIS silent relaunch args with --updated and scope'
+)
+assert(
+  buildWindowsNsisArgs(false, '/allusers').join(' ') === '--updated /S /allusers',
+  'builds Windows NSIS quit-install args without --force-run'
+)
+assert(
+  buildWindowsNsisArgs(true).join(' ') === '--updated /S --force-run',
+  'builds Windows NSIS args without explicit scope when unspecified'
 )
 if (process.platform !== 'win32') {
   assert(spawnSync('bash', ['-n'], { input: macScript, encoding: 'utf-8' }).status === 0, 'macOS swap script passes bash -n')
@@ -571,6 +595,54 @@ try {
     )
   }
   silentMirrorMode = 'ok'
+
+  // 5) 本地缓存复用与启动后旧安装包清理：同名完整缓存通过 SHA-256 校验后跳过重复下载；损坏缓存则重下
+  const cachedInstallerPath = preempted.downloadedPath
+  saveSettings({ autoUpdateMode: 'manual' })
+  syncAutoUpdateMode('manual')
+  mirrorMode = 'http-error'
+  fallbackMirrorMode = 'http-error'
+  await checkForUpdates(true) // 重置内存状态（不删除磁盘文件）
+  mirrorMode = 'ok'
+  fallbackMirrorMode = 'ok'
+  await checkForUpdates(true)
+  requests.length = 0
+  const reused = await downloadUpdate()
+  assert(
+    reused.status === 'downloaded' &&
+      reused.downloadedPath === cachedInstallerPath &&
+      requests.join(',') === mirrorChecksumUrl,
+    `reuses verified on-disk installer without re-downloading binary (got: ${requests.join(',')})`
+  )
+
+  // 磁盘缓存被损坏时，不复用并重新下载完整安装包
+  writeFileSync(cachedInstallerPath, new Uint8Array([0xde, 0xad, 0xbe, 0xef]))
+  mirrorMode = 'http-error'
+  fallbackMirrorMode = 'http-error'
+  await checkForUpdates(true)
+  mirrorMode = 'ok'
+  fallbackMirrorMode = 'ok'
+  await checkForUpdates(true)
+  requests.length = 0
+  const redownloaded = await downloadUpdate()
+  assert(
+    redownloaded.status === 'downloaded' &&
+      requests.join(',') === `${mirrorChecksumUrl},${mirrorAssetUrl}` &&
+      readFileSync(cachedInstallerPath).equals(Buffer.from(payloadBytes)),
+    're-downloads installer when cached file fails SHA-256 verification'
+  )
+
+  const updatesCacheRoot = join(tempDir, 'updates-cleanup-test')
+  mkdirSync(join(updatesCacheRoot, 'v1.0.0'), { recursive: true })
+  mkdirSync(join(updatesCacheRoot, 'v1.0.2'), { recursive: true })
+  mkdirSync(join(updatesCacheRoot, 'v1.0.3'), { recursive: true })
+  cleanupInstalledUpdateDirs('1.0.2', updatesCacheRoot)
+  assert(
+    !existsSync(join(updatesCacheRoot, 'v1.0.0')) &&
+      !existsSync(join(updatesCacheRoot, 'v1.0.2')) &&
+      existsSync(join(updatesCacheRoot, 'v1.0.3')),
+    'cleanupInstalledUpdateDirs removes <= currentVersion caches and preserves newer pending installers'
+  )
 } finally {
   globalThis.fetch = prevFetch
   if (prevChannelEnv === undefined) delete process.env.READER_UPDATE_CHANNEL

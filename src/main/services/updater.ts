@@ -4,19 +4,22 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
   createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, win32 as win32Path } from 'node:path'
 import { DEFAULT_AUTO_UPDATE_MODE, type AutoUpdateMode } from '@shared/ipc'
 import type {
   UpdateAssetInfo,
@@ -876,11 +879,31 @@ export function getUpdateState(): UpdateStateSnapshot {
   return snapshot()
 }
 
+/** 启动时清理已完成升级（<= 当前版本）的本地安装包缓存，保留未安装的新版本以便复用 */
+export function cleanupInstalledUpdateDirs(
+  currentVersion: string,
+  updatesRoot: string = join(app.getPath('userData'), 'updates')
+): void {
+  if (!parseSemver(currentVersion)) return
+  try {
+    if (!existsSync(updatesRoot)) return
+    for (const entry of readdirSync(updatesRoot)) {
+      if (!parseSemver(entry)) continue
+      if (compareSemver(entry, currentVersion) <= 0) {
+        rmSync(join(updatesRoot, entry), { recursive: true, force: true })
+      }
+    }
+  } catch {
+    // 清理旧版本缓存失败不影响启动
+  }
+}
+
 export function startUpdater(): void {
   if (started) return
   started = true
   state.build = loadBuildInfo()
   state.autoUpdateMode = getAutoUpdateMode()
+  cleanupInstalledUpdateDirs(state.build.version)
   armPollSchedule()
 }
 
@@ -903,7 +926,12 @@ export function stopUpdater(): void {
     const verified = verifiedFileHashes.get(state.downloadedPath)
     if (verified && state.release && verified.tagName === state.release.tagName) {
       try {
-        launchPlatformInstaller(state.downloadedPath, verified.sha256, false)
+        if (process.platform === 'win32' && computeFileSha256Sync(state.downloadedPath) !== verified.sha256) {
+          rmSync(state.downloadedPath, { force: true })
+          verifiedFileHashes.delete(state.downloadedPath)
+          return
+        }
+        launchPlatformInstallerSync(state.downloadedPath, verified.sha256, false)
         installerLaunched = true
       } catch (err) {
         console.error('[updater] 退出自动安装失败:', err)
@@ -1280,12 +1308,13 @@ async function downloadAndVerifyFromSource(
   allowUrl: (rawUrl: string) => boolean,
   assetName: string,
   assetSize: number,
+  finalPath: string,
   partPath: string,
   requestInit: RequestInit,
   downloadTimeoutMs: number,
   source: 'silent' | 'manual',
   signal: AbortSignal
-): Promise<string> {
+): Promise<{ sha256: string; reusedCache: boolean }> {
   const checksumUrl = new URL('SHA256SUMS.txt', downloadUrl)
   const checksumResponse = await httpFetch(
     checksumUrl.toString(),
@@ -1303,6 +1332,18 @@ async function downloadAndVerifyFromSource(
   }
   const expectedSha256 = parseSha256Manifest(manifest, assetName)
   if (!expectedSha256) throw new Error('当前安装包缺少安全校验信息，已中止下载')
+
+  // 若本地已有同名完整安装包且 SHA-256 与远端校验清单一致，直接复用，避免重启或重试后重复下载
+  if (existsSync(finalPath)) {
+    try {
+      const cachedSha256 = await computeFileSha256(finalPath)
+      if (cachedSha256 === expectedSha256) {
+        return { sha256: cachedSha256, reusedCache: true }
+      }
+    } catch {
+      // 忽略不可读缓存，继续重新下载
+    }
+  }
 
   const res = await httpFetch(downloadUrl, requestInit, downloadTimeoutMs, allowUrl, signal)
   try {
@@ -1392,7 +1433,7 @@ async function downloadAndVerifyFromSource(
     if (actualSha256 !== expectedSha256) {
       throw new Error('安装包完整性校验未通过，文件可能已损坏，请重新下载')
     }
-    return actualSha256
+    return { sha256: actualSha256, reusedCache: false }
   } finally {
     clearFetchTimeout(res)
   }
@@ -1441,6 +1482,7 @@ async function runDownload(release: UpdateReleaseInfo, source: 'silent' | 'manua
     try {
       let lastError: unknown = null
       let verifiedSha256 = ''
+      let reusedCache = false
       for (let i = 0; i < candidates.length; i++) {
         if (controller.signal.aborted) {
           throw controller.signal.reason instanceof Error
@@ -1456,17 +1498,20 @@ async function runDownload(release: UpdateReleaseInfo, source: 'silent' | 'manua
           })
         }
         try {
-          verifiedSha256 = await downloadAndVerifyFromSource(
+          const result = await downloadAndVerifyFromSource(
             candidates[i].downloadUrl,
             candidates[i].allowUrl,
             asset.name,
             asset.size,
+            finalPath,
             partPath,
             requestInit,
             downloadTimeoutMs,
             source,
             controller.signal
           )
+          verifiedSha256 = result.sha256
+          reusedCache = result.reusedCache
           lastError = null
           break
         } catch (err) {
@@ -1477,10 +1522,12 @@ async function runDownload(release: UpdateReleaseInfo, source: 'silent' | 'manua
       }
       if (lastError) throw lastError
 
-      if (existsSync(finalPath)) {
-        rmSync(finalPath, { force: true })
+      if (!reusedCache) {
+        if (existsSync(finalPath)) {
+          rmSync(finalPath, { force: true })
+        }
+        renameSync(partPath, finalPath)
       }
-      renameSync(partPath, finalPath)
       if (process.platform === 'linux' && finalPath.toLowerCase().endsWith('.appimage')) {
         try {
           chmodSync(finalPath, 0o755)
@@ -1738,35 +1785,58 @@ fi
 `
 }
 
-/** 生成 Windows NSIS 静默覆盖安装脚本（等待旧进程退出并复核 SHA-256 后调用 /S） */
-export function buildWindowsNsisUpdateScript(): string {
-  return `param(
-  [Parameter(Mandatory = $true)][int]$OldPid,
-  [Parameter(Mandatory = $true)][string]$InstallerPath,
-  [Parameter(Mandatory = $true)][string]$Relaunch,
-  [Parameter(Mandatory = $true)][string]$WorkDir,
-  [Parameter(Mandatory = $true)][string]$ExpectedSha256
-)
-$ErrorActionPreference = 'Stop'
-try {
-  Wait-Process -Id $OldPid -Timeout 15 -ErrorAction SilentlyContinue
-} catch {}
-$actualHash = (Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
-  Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
-  exit 1
+function computeFileSha256Sync(filePath: string): string {
+  const hash = createHash('sha256')
+  const fd = openSync(filePath, 'r')
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024)
+    while (true) {
+      const bytesRead = readSync(fd, buf, 0, buf.length, null)
+      if (bytesRead <= 0) break
+      hash.update(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead))
+    }
+  } finally {
+    closeSync(fd)
+  }
+  return hash.digest('hex')
 }
-$installerArgs = @('/S')
-if ($Relaunch -eq '1') {
-  $installerArgs += '--force-run'
+
+function normalizeWinDir(raw: string): string {
+  return raw.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
 }
-$proc = Start-Process -FilePath $InstallerPath -ArgumentList $installerArgs -PassThru -Wait
-if ($proc.ExitCode -eq 0) {
-  Remove-Item -LiteralPath $InstallerPath -Force -ErrorAction SilentlyContinue
+
+/** 根据当前可执行文件目录推导 Windows NSIS 安装作用域，避免同时存在 HKCU/HKLM 记录时误切作用域 */
+export function resolveWindowsInstallScope(
+  execPath: string = process.execPath,
+  env: NodeJS.ProcessEnv = process.env
+): '/currentuser' | '/allusers' | '' {
+  const trimmed = (execPath || '').trim()
+  if (!trimmed) return ''
+  const installDir = normalizeWinDir(win32Path.dirname(trimmed))
+  if (!installDir || installDir === '.') return ''
+
+  const localAppData = normalizeWinDir(env.LOCALAPPDATA || '')
+  if (localAppData && (installDir === localAppData || installDir.startsWith(`${localAppData}\\`))) {
+    return '/currentuser'
+  }
+  for (const key of ['ProgramFiles', 'PROGRAMFILES', 'ProgramFiles(x86)', 'PROGRAMFILES(X86)']) {
+    const root = normalizeWinDir(env[key] || '')
+    if (root && (installDir === root || installDir.startsWith(`${root}\\`))) {
+      return '/allusers'
+    }
+  }
+  return ''
 }
-Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
-`
+
+/** 构造 Windows NSIS 静默覆盖安装参数（固定传入 --updated 与 /S，按需附带作用域与 --force-run） */
+export function buildWindowsNsisArgs(
+  relaunch: boolean,
+  scope: '/currentuser' | '/allusers' | '' = ''
+): string[] {
+  const args = ['--updated', '/S']
+  if (scope) args.push(scope)
+  if (relaunch) args.push('--force-run')
+  return args
 }
 
 /** 生成 Linux AppImage 原地原子替换与可选重启脚本 */
@@ -1811,11 +1881,37 @@ fi
 `
 }
 
-function launchPlatformInstaller(installerPath: string, expectedSha256: string, relaunch: boolean): void {
-  const workDir = join(tmpdir(), `bilingual-reader-update-${randomUUID()}`)
-  mkdirSync(workDir, { recursive: true })
+interface PlatformInstallerLaunchSpec {
+  command: string
+  args: string[]
+  workDir?: string
+}
+
+function preparePlatformInstallerLaunch(
+  installerPath: string,
+  expectedSha256: string,
+  relaunch: boolean
+): PlatformInstallerLaunchSpec {
   const relaunchFlag = relaunch ? '1' : '0'
   const normalizedHash = expectedSha256.trim().toLowerCase()
+
+  if (process.platform === 'win32') {
+    if (!installerPath.toLowerCase().endsWith('.exe')) {
+      throw new Error('安装包格式异常，无法自动更新，请重新下载')
+    }
+    let scope = resolveWindowsInstallScope()
+    if (!scope && process.execPath && !isWritable(win32Path.dirname(process.execPath))) {
+      scope = '/allusers'
+    }
+    // 直接以独立进程启动 NSIS 安装程序（不再经隐藏 PowerShell 脚本转发），避免安全软件拦截、UAC 静默失败与退出竞态
+    return {
+      command: installerPath,
+      args: buildWindowsNsisArgs(relaunch, scope)
+    }
+  }
+
+  const workDir = join(tmpdir(), `bilingual-reader-update-${randomUUID()}`)
+  mkdirSync(workDir, { recursive: true })
 
   try {
     if (process.platform === 'darwin') {
@@ -1827,9 +1923,9 @@ function launchPlatformInstaller(installerPath: string, expectedSha256: string, 
       writeFileSync(scriptPath, buildMacDmgSwapScript(), 'utf-8')
       chmodSync(scriptPath, 0o700)
       const iconHashFile = join(app.getPath('userData'), 'app-icon-hash.txt')
-      const launcher = spawn(
-        '/usr/bin/nohup',
-        [
+      return {
+        command: '/usr/bin/nohup',
+        args: [
           '/bin/bash',
           scriptPath,
           String(process.pid),
@@ -1840,38 +1936,8 @@ function launchPlatformInstaller(installerPath: string, expectedSha256: string, 
           relaunchFlag,
           normalizedHash
         ],
-        { detached: true, stdio: 'ignore' }
-      )
-      launcher.unref()
-      return
-    }
-
-    if (process.platform === 'win32') {
-      if (!installerPath.toLowerCase().endsWith('.exe')) {
-        throw new Error('安装包格式异常，无法自动更新，请重新下载')
+        workDir
       }
-      const scriptPath = join(workDir, 'apply-win-update.ps1')
-      writeFileSync(scriptPath, buildWindowsNsisUpdateScript(), 'utf-8')
-      const launcher = spawn(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-WindowStyle',
-          'Hidden',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-File',
-          scriptPath,
-          String(process.pid),
-          installerPath,
-          relaunchFlag,
-          workDir,
-          normalizedHash
-        ],
-        { detached: true, stdio: 'ignore', windowsHide: true }
-      )
-      launcher.unref()
-      return
     }
 
     if (process.platform === 'linux') {
@@ -1882,9 +1948,9 @@ function launchPlatformInstaller(installerPath: string, expectedSha256: string, 
       const scriptPath = join(workDir, 'apply-linux-update.sh')
       writeFileSync(scriptPath, buildLinuxAppImageSwapScript(), 'utf-8')
       chmodSync(scriptPath, 0o700)
-      const launcher = spawn(
-        '/usr/bin/nohup',
-        [
+      return {
+        command: '/usr/bin/nohup',
+        args: [
           '/bin/bash',
           scriptPath,
           String(process.pid),
@@ -1894,10 +1960,8 @@ function launchPlatformInstaller(installerPath: string, expectedSha256: string, 
           relaunchFlag,
           normalizedHash
         ],
-        { detached: true, stdio: 'ignore' }
-      )
-      launcher.unref()
-      return
+        workDir
+      }
     }
 
     throw new Error('当前平台暂不支持自动替换安装')
@@ -1905,6 +1969,64 @@ function launchPlatformInstaller(installerPath: string, expectedSha256: string, 
     rmSync(workDir, { recursive: true, force: true })
     throw err
   }
+}
+
+function launchPlatformInstallerSync(
+  installerPath: string,
+  expectedSha256: string,
+  relaunch: boolean
+): void {
+  const spec = preparePlatformInstallerLaunch(installerPath, expectedSha256, relaunch)
+  try {
+    const launcher = spawn(spec.command, spec.args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false
+    })
+    launcher.once('error', (err) => {
+      if (spec.workDir) rmSync(spec.workDir, { recursive: true, force: true })
+      console.error('[updater] 启动安装程序失败:', err)
+    })
+    launcher.unref()
+  } catch (err) {
+    if (spec.workDir) rmSync(spec.workDir, { recursive: true, force: true })
+    throw err
+  }
+}
+
+function launchPlatformInstallerAsync(
+  installerPath: string,
+  expectedSha256: string,
+  relaunch: boolean
+): Promise<void> {
+  const spec = preparePlatformInstallerLaunch(installerPath, expectedSha256, relaunch)
+  return new Promise((resolve, reject) => {
+    let launcher: ReturnType<typeof spawn>
+    try {
+      launcher = spawn(spec.command, spec.args, {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false
+      })
+    } catch (err) {
+      if (spec.workDir) rmSync(spec.workDir, { recursive: true, force: true })
+      reject(err)
+      return
+    }
+    let settled = false
+    launcher.once('error', (err) => {
+      if (settled) return
+      settled = true
+      if (spec.workDir) rmSync(spec.workDir, { recursive: true, force: true })
+      reject(err)
+    })
+    launcher.once('spawn', () => {
+      if (settled) return
+      settled = true
+      launcher.unref()
+      resolve()
+    })
+  })
 }
 
 /** 立即安装已下载并校验的新版本（若尚未下载则先从手动源下载） */
@@ -1979,7 +2101,7 @@ export async function installUpdate(): Promise<UpdateStateSnapshot> {
       stage: '正在安装并重启…',
       message: `正在安装 ${release.tagName} 并准备重启…`
     })
-    launchPlatformInstaller(installerPath, verified.sha256, true)
+    await launchPlatformInstallerAsync(installerPath, verified.sha256, true)
     installerLaunched = true
     setTimeout(() => {
       app.quit()
@@ -1987,6 +2109,18 @@ export async function installUpdate(): Promise<UpdateStateSnapshot> {
     return snapshot()
   } catch (err) {
     installerLaunched = false
+    if (process.platform === 'win32') {
+      const openError = await shell.openPath(installerPath)
+      if (!openError) {
+        setState({
+          status: 'downloaded',
+          pendingInstallOnQuit: false,
+          stage: '已打开安装包',
+          message: `静默启动安装程序受阻，已为你打开 ${basename(installerPath)}，请按提示完成安装`
+        })
+        return snapshot()
+      }
+    }
     setState({
       status: 'failed',
       pendingInstallOnQuit: false,
