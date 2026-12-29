@@ -22,7 +22,8 @@ const MAX_PAGE_CONTEXT_CHARS = 14000
 const NON_PDF_MIN_PAGE_CHARS = 900
 const NON_PDF_TARGET_PAGE_CHARS = 3200
 const NON_PDF_DEFAULT_RADIUS = 4
-const MAX_HISTORY_MESSAGES = 20
+const HISTORY_WINDOW_MAX = 24
+const HISTORY_WINDOW_STRIDE = 8
 
 /** 规范化用户划词选中的文本（保留段落换行，去掉多余空白） */
 export function normalizeSelectedText(raw: string): string {
@@ -290,13 +291,7 @@ export function resolveSelectionContext(
   }
 }
 
-function sourceSideLabel(side: 'en' | 'zh' | 'mixed'): string {
-  if (side === 'zh') return '译文'
-  if (side === 'mixed') return '原文与译文'
-  return '原文'
-}
-
-/** 构造发往 LLM 的完整消息序列（含文档简介、内容类型定位、整页背景上下文与引用问答） */
+/** 构造发往 LLM 的完整消息序列（system 仅保留文档定位与整页稳定上下文，引用放进 user 轮以最大化前缀缓存命中） */
 export function buildSelectionAskMessages(
   ctx: ResolvedSelectionContext,
   history: SelectionAskMessage[],
@@ -309,9 +304,6 @@ export function buildSelectionAskMessages(
     `文件格式：${ctx.formatLabel}`
   ]
 
-  const focusSection = ctx.selectedText
-    ? `\n\n【当前选中的引用文字（来自${sourceSideLabel(ctx.sourceSide)}）】\n${ctx.selectedText}`
-    : ''
   const trimmedCustom = customPrompt.trim()
   const customSection = trimmedCustom ? `\n\n【用户补充要求】\n${trimmedCustom}` : ''
 
@@ -333,10 +325,9 @@ ${positioningParts.join('；')}
 核心术语表：${ctx.keyTermsText || '（无）'}
 
 【选中文字所在整页背景上下文（${ctx.pageLabel}）】
-${ctx.pageText || '（当前页暂无可提取正文）'}${focusSection}`
+${ctx.pageText || '（当前页暂无可提取正文）'}`
 
-  const cleanedHistory = history
-    .slice(-MAX_HISTORY_MESSAGES)
+  const normalizedHistory = history
     .map((msg) => ({
       role: msg.role,
       content: (msg.content ?? '').trim(),
@@ -344,11 +335,31 @@ ${ctx.pageText || '（当前页暂无可提取正文）'}${focusSection}`
     }))
     .filter((msg) => msg.content.length > 0 || (msg.role === 'user' && msg.quote.length > 0))
 
+  const hasExplicitQuote = normalizedHistory.some((msg) => msg.role === 'user' && msg.quote.length > 0)
+
+  // 块对齐滞回窗口裁剪：超过上限后按固定步长一次性前进，避免每轮滑窗击穿历史前缀缓存
+  let cleanedHistory = normalizedHistory
+  if (cleanedHistory.length > HISTORY_WINDOW_MAX) {
+    let drop =
+      Math.ceil((cleanedHistory.length - HISTORY_WINDOW_MAX) / HISTORY_WINDOW_STRIDE) *
+      HISTORY_WINDOW_STRIDE
+    while (drop < cleanedHistory.length && cleanedHistory[drop].role !== 'user') {
+      drop++
+    }
+    cleanedHistory = cleanedHistory.slice(drop)
+  }
+
+  const fallbackQuoteUserIdx =
+    !hasExplicitQuote && ctx.selectedText
+      ? cleanedHistory.findIndex((msg) => msg.role === 'user')
+      : -1
+
   const chatMessages: SelectionPromptMessage[] = [{ role: 'system', content: systemContent }]
 
-  for (const msg of cleanedHistory) {
-    if (msg.role === 'user' && msg.quote) {
-      const quotedLines = msg.quote
+  cleanedHistory.forEach((msg, idx) => {
+    const effectiveQuote = msg.role === 'user' ? (msg.quote || (idx === fallbackQuoteUserIdx ? ctx.selectedText : '')) : ''
+    if (msg.role === 'user' && effectiveQuote) {
+      const quotedLines = effectiveQuote
         .split('\n')
         .map((line) => `> ${line}`)
         .join('\n')
@@ -363,7 +374,7 @@ ${ctx.pageText || '（当前页暂无可提取正文）'}${focusSection}`
         content: msg.content
       })
     }
-  }
+  })
 
   return chatMessages
 }

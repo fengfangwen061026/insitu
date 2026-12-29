@@ -39,7 +39,12 @@ import {
   parseAssistantScopeValue
 } from '../../src/renderer/src/core/assistantPrompts.ts'
 import { renderMarkdown } from '../../src/renderer/src/utils/markdown.ts'
-import { buildSystemPrompt, extractThinkingContent } from '../../src/main/services/assistant/protocol.ts'
+import {
+  attachTurnContextToMessages,
+  buildSystemPrompt,
+  extractThinkingContent,
+  formatProgressForTurn
+} from '../../src/main/services/assistant/protocol.ts'
 const assert = (cond: boolean, msg: string): void => {
   if (!cond) {
     console.error('FAIL:', msg)
@@ -111,6 +116,60 @@ assert(
     sanitized[1].role === 'assistant' &&
     sanitized[2].role === 'user',
   'merges adjacent same-role messages to enforce strict alternation'
+)
+
+// 3b. 块对齐滞回历史窗口：超过 24 条后按 8 条步进，避免每轮滑窗击穿历史缓存
+const makeTurns = (userTurns: number): AssistantMessage[] => {
+  const list: AssistantMessage[] = []
+  for (let i = 1; i <= userTurns; i++) {
+    list.push({ role: 'user', content: `Q${i}` })
+    if (i < userTurns) list.push({ role: 'assistant', content: `A${i}` })
+  }
+  return list
+}
+const w12 = sanitizeConversationMessages(makeTurns(12)) // 23 条 <= 24
+const w13 = sanitizeConversationMessages(makeTurns(13)) // 25 条 -> drop 8 -> 起点 Q5
+const w15 = sanitizeConversationMessages(makeTurns(15)) // 29 条 -> drop 8 -> 起点仍为 Q5
+const w17 = sanitizeConversationMessages(makeTurns(17)) // 33 条 -> drop 16 -> 起点 Q9
+assert(w12.length === 23 && w12[0].content === 'Q1', 'keeps up to 24 messages without dropping prefix')
+assert(
+  w13[0].role === 'user' && w13[0].content === 'Q5' && w15[0].content === 'Q5',
+  'block-aligned hysteresis window keeps identical history prefix across consecutive turns'
+)
+assert(
+  w17[0].role === 'user' && w17[0].content === 'Q9',
+  'advances window start cleanly in even blocks while preserving leading user role'
+)
+
+// 3c. 动态进度压缩与尾部上下文注入
+const compactProgress = formatProgressForTurn(
+  {
+    read: ['§1 导言'],
+    questions: ['核心假设是什么？'],
+    nextStart: '§2 方法',
+    raw: '# 导读进度\n\n## 对话记录\n### 2026-12-28 10:00\nQ: 旧问\nA: 旧答'
+  },
+  true
+)
+assert(
+  compactProgress.includes('§1 导言') && !compactProgress.includes('## 对话记录'),
+  'omits redundant conversation log from tutor progress when multi-turn history exists'
+)
+const attachedTurns = attachTurnContextToMessages(
+  [
+    { role: 'user', content: '第一问' },
+    { role: 'assistant', content: '第一答' },
+    { role: 'user', content: '第二问' }
+  ],
+  '本轮检索片段',
+  compactProgress
+)
+assert(
+  attachedTurns[0].content === '第一问' &&
+    attachedTurns[1].content === '第一答' &&
+    attachedTurns[2].content.includes('本轮检索片段') &&
+    attachedTurns[2].content.includes('【用户问题】\n第二问'),
+  'attaches dynamic context only to latest user turn without mutating earlier history'
 )
 
 /* ============ 4. progress 解析与流式隐藏 ============ */
@@ -234,6 +293,62 @@ assert(
 assert(
   kbCtx.contextBlock.includes('CRISPR-Cas9') && kbCtx.contextBlock.includes('类囊体'),
   'cross-document context includes excerpts from multiple matched docs'
+)
+
+// 5b. 稳定前缀隔离校验：滚动进度/新增笔记/切换问题不改写 stableContextBlock
+const shortDocMoved: DocData = {
+  ...docB,
+  pct: 88,
+  lastParaIdx: 0,
+  translatedCount: 0
+}
+const shortCtx1 = buildDocContext(docB, { read: [], questions: [], nextStart: '', raw: '' }, '第一问', 12_000, [])
+const shortCtx2 = buildDocContext(
+  shortDocMoved,
+  { read: ['§1'], questions: [], nextStart: '§2', raw: 'raw' },
+  '第二问',
+  12_000,
+  [
+    {
+      id: 'n1',
+      docId: docB.id,
+      kind: 'doc-note',
+      paraIdx: 0,
+      color: 'amber',
+      quote: '',
+      note: '新增一条用户精读笔记',
+      createdAt: 1,
+      updatedAt: 2
+    }
+  ]
+)
+assert(
+  shortCtx1.stableContextBlock === shortCtx2.stableContextBlock &&
+    !shortCtx2.stableContextBlock.includes('88%') &&
+    !shortCtx2.stableContextBlock.includes('新增一条用户精读笔记') &&
+    shortCtx2.dynamicContextBlock.includes('88%') &&
+    shortCtx2.dynamicContextBlock.includes('新增一条用户精读笔记'),
+  'short doc keeps stableContextBlock byte-identical across scroll and annotation updates'
+)
+const longCtxQuery2 = buildDocContext(
+  { ...longDoc, pct: 75, lastParaIdx: 40 },
+  { read: ['§1'], questions: [], nextStart: '§41', raw: 'raw' },
+  '第一段背景说明讲了什么？',
+  12_000
+)
+assert(
+  longCtx.stableContextBlock === longCtxQuery2.stableContextBlock &&
+    longCtx.dynamicContextBlock !== longCtxQuery2.dynamicContextBlock,
+  'long doc keeps stable system prefix identical while isolating per-turn retrieval into dynamicContextBlock'
+)
+const kbCtxQuery2 = buildKnowledgeBaseContext(
+  [{ ...longDoc, pct: 99 }, { ...docB, pct: 50 }],
+  '全部知识库',
+  '只看 CRISPR-Cas9 细节'
+)
+assert(
+  kbCtx.stableContextBlock === kbCtxQuery2.stableContextBlock,
+  'knowledge base catalog prefix stays byte-identical across doc progress and query changes'
 )
 
 /* ============ 6. Markdown 防 XSS 与基础排版 ============ */
@@ -380,6 +495,7 @@ try {
     ],
     { scope: { type: 'doc', docId: longDoc.id }, mode: 'tutor', requestId: 'req_sse_1', sender: fakeSender }
   )
+  const firstTurnSystem = lastReceivedMessages[0]?.content ?? ''
   assert(
     lastReceivedMessages[0]?.role === 'system' && lastReceivedMessages[1]?.role === 'user',
     'API request starts with system followed immediately by user'
@@ -400,11 +516,18 @@ try {
   const session1 = readAssistantSession({ type: 'doc', docId: longDoc.id })
   assert(session1.messages.length === 2, 'persists user + assistant turn to session storage')
 
-  // 7b. temperature 400 自动回退 + 非流式 JSON 自动降级 + resolvedQuestions 消疑
+  // 7b. temperature 400 自动回退 + 非流式 JSON 自动降级 + resolvedQuestions 消疑 + 跨轮 system 前缀零穿透
   serverMode = 'temp400'
   const r2 = await assistantChat(
     [...session1.messages, { role: 'user', content: '我懂了，继续下一节' }],
     { scope: { type: 'doc', docId: longDoc.id }, mode: 'tutor', requestId: 'req_json_2' }
+  )
+  assert(
+    lastReceivedMessages[0]?.content === firstTurnSystem &&
+      lastReceivedMessages[1]?.content === 'ATP 合酶怎么工作？' &&
+      lastReceivedMessages[3]?.content.includes('§2 光反应') &&
+      !lastReceivedMessages[3]?.content.includes('## 对话记录'),
+    'multi-turn tutor keeps system prompt byte-identical and injects compact progress into latest user turn'
   )
   assert(tempAttempts === 1, 'automatically retries without temperature on 400 unsupported param')
   assert(r2.reply.includes('JSON 非流式回退回答'), 'falls back seamlessly when server returns JSON instead of SSE')

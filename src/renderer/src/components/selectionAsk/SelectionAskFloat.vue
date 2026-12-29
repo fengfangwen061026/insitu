@@ -6,6 +6,7 @@ import { normalizeSelectedText, resolveSelectionContext } from '@shared/selectio
 import type { DocData } from '@shared/types'
 import {
   buildSelectionApiHistory,
+  mergeSelectionSessionContext,
   toPlainSelectionContext
 } from '@renderer/core/selectionAskHelpers'
 import {
@@ -342,12 +343,8 @@ watch(
   () => {
     const sel = props.selection
     if (!sel) return
-    activeContext.value = {
-      ...sel.context,
-      ...(Array.isArray(sel.context.visibleParaIndices)
-        ? { visibleParaIndices: Array.from(sel.context.visibleParaIndices) }
-        : {})
-    }
+    const hasConversation = messages.value.some((m) => !m.error)
+    activeContext.value = mergeSelectionSessionContext(activeContext.value, sel.context, hasConversation)
     const normalized = normalizeSelectedText(sel.context.selectedText ?? '')
     if (normalized) {
       draftQuote.value = normalized

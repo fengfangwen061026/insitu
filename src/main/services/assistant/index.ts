@@ -15,9 +15,11 @@ import * as docstore from '../../storage/docstore'
 import { getAssistantBehavior } from '../../storage/settings'
 import { chatStream, isAbortError } from '../llm'
 import {
+  attachTurnContextToMessages,
   buildSystemPrompt,
   extractProgress,
   extractThinkingContent,
+  formatProgressForTurn,
   sanitizeConversationMessages,
   stripStreamingProgress
 } from './protocol'
@@ -168,30 +170,41 @@ export async function assistantChat(
     .map((m) => m.content)
     .join(' ')
 
-  let contextBlock = ''
+  let stableContextBlock = ''
+  let dynamicContextBlock = ''
   let sourceSummary = ''
   let citations: AssistantCitation[] = []
 
   if (scope.type === 'doc' && loaded.targetDoc) {
     const docAnnotations = annotationStore.listAnnotations(loaded.targetDoc.id)
     const built = buildDocContext(loaded.targetDoc, progress, recentUserQueries, undefined, docAnnotations)
-    contextBlock = built.contextBlock
+    stableContextBlock = built.stableContextBlock
+    dynamicContextBlock = built.dynamicContextBlock
     sourceSummary = built.sourceSummary
     citations = built.citations
   } else {
     const built = buildKnowledgeBaseContext(loaded.kbDocs, loaded.scopeLabel, recentUserQueries)
-    contextBlock = built.contextBlock
+    stableContextBlock = built.stableContextBlock
+    dynamicContextBlock = built.dynamicContextBlock
     sourceSummary = built.sourceSummary
     citations = built.citations
   }
 
   const assistantBehavior = getAssistantBehavior()
+  // system 仅放静态文档/目录前缀；动态阅读状态、笔记、检索片段与导读进度附在最新 user 轮，最大化上游前缀缓存命中
   const systemContent = buildSystemPrompt(
     scope,
     mode,
-    contextBlock,
-    progress.raw,
+    stableContextBlock,
+    '',
     assistantBehavior.customPrompt
+  )
+  const turnProgressBlock =
+    scope.type === 'doc' ? formatProgressForTurn(progress, sanitizedHistory.length > 1) : ''
+  const requestMessages = attachTurnContextToMessages(
+    sanitizedHistory,
+    dynamicContextBlock,
+    turnProgressBlock
   )
   const controller = new AbortController()
   const request = { controller, scopeKey, discard: false }
@@ -204,7 +217,7 @@ export async function assistantChat(
 
   try {
     const raw = await chatStream({
-      messages: [{ role: 'system', content: systemContent }, ...sanitizedHistory],
+      messages: [{ role: 'system', content: systemContent }, ...requestMessages],
       ...(assistantBehavior.model ? { model: assistantBehavior.model } : {}),
       feature: useThinking ? 'tutor_thinking' : mode === 'tutor' ? 'tutor' : 'ask',
       thinking: useThinking,

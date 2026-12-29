@@ -25,7 +25,12 @@ export interface ParsedQuery {
 }
 
 export interface DocContextResult {
+  /** 完整上下文（稳定前缀 + 动态增量，供摘要与单测校验） */
   contextBlock: string
+  /** 稳定文档前缀（不含动态阅读进度/笔记/查询片段，供 system 命中上游前缀缓存） */
+  stableContextBlock: string
+  /** 本轮动态上下文（阅读进度、精读笔记、长文档检索片段，附在当前 user 轮避免击穿历史缓存） */
+  dynamicContextBlock: string
   sourceSummary: string
   citations: AssistantCitation[]
   totalParas: number
@@ -34,6 +39,8 @@ export interface DocContextResult {
 
 export interface KnowledgeBaseContextResult {
   contextBlock: string
+  stableContextBlock: string
+  dynamicContextBlock: string
   sourceSummary: string
   citations: AssistantCitation[]
   docCount: number
@@ -190,24 +197,28 @@ export function buildDocContext(
     if (p.en.trim() || p.zh.trim()) validIndices.push(i)
   }
 
-  const metaLine = `【文档元信息】文件名：${doc.name}｜格式：${doc.sourceFormat.toUpperCase()}｜总段数：${validIndices.length}｜阅读进度：${doc.pct}%（当前约在 §${Math.min(validIndices.length, (doc.lastParaIdx ?? 0) + 1)}）｜翻译进度：${doc.translatedCount}/${doc.pairsCount}`
+  const staticMetaLine = `【文档元信息】文件名：${doc.name}｜格式：${doc.sourceFormat.toUpperCase()}｜总段数：${validIndices.length}`
+  const readingStateLine = `【当前阅读状态】阅读进度：${doc.pct}%（当前约在 §${Math.min(Math.max(1, validIndices.length), (doc.lastParaIdx ?? 0) + 1)}）｜翻译进度：${doc.translatedCount}/${doc.pairsCount}`
   const notesBuilt = formatAnnotationsBlock(annotations)
   const notesSuffix = notesBuilt.included > 0 ? ` + ${notesBuilt.included} 条精读笔记` : ''
   const effectiveBudget = Math.max(10_000, charBudget - notesBuilt.block.length)
 
-  // 先尝试直接全量塞入（短中篇文档最完整）
+  // 先尝试直接全量塞入（短中篇文档最完整；全文放进稳定前缀，动态进度与笔记放到当前轮）
   const fullChunks = validIndices.map((i) => formatPairText(doc.pairs[i], i, false))
   const fullJoined = fullChunks.join('\n\n')
   if (fullJoined.length <= effectiveBudget) {
+    const stableContextBlock = [
+      staticMetaLine,
+      formatProfileBlock(doc.profile),
+      `【文档全文（共 ${validIndices.length} 段）】\n${fullJoined || '（该文档暂无可提取文本内容）'}`
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const dynamicContextBlock = [readingStateLine, notesBuilt.block].filter(Boolean).join('\n\n')
     return {
-      contextBlock: [
-        metaLine,
-        formatProfileBlock(doc.profile),
-        notesBuilt.block,
-        `【文档全文（共 ${validIndices.length} 段）】\n${fullJoined || '（该文档暂无可提取文本内容）'}`
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
+      contextBlock: [stableContextBlock, dynamicContextBlock].filter(Boolean).join('\n\n'),
+      stableContextBlock,
+      dynamicContextBlock,
       sourceSummary: `《${doc.name}》· 定位 + 全文 ${validIndices.length} 段${notesSuffix}`,
       citations: [
         {
@@ -369,16 +380,21 @@ export function buildDocContext(
       ? `定位 + 检索命中 ${Math.min(matchedCount, ordered.length)}/${ordered.length} 段正文（共 ${validIndices.length} 段）`
       : `定位 + 焦点窗口 ${ordered.length}/${validIndices.length} 段正文`
 
+  const stableContextBlock = [staticMetaLine, formatProfileBlock(doc.profile), skeletonBlock]
+    .filter(Boolean)
+    .join('\n\n')
+  const dynamicContextBlock = [
+    readingStateLine,
+    notesBuilt.block,
+    `【精选正文片段（已按当前进度与提问相关性提取 ${ordered.length}/${validIndices.length} 段）】\n${assembled.join('\n\n')}`
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+
   return {
-    contextBlock: [
-      metaLine,
-      formatProfileBlock(doc.profile),
-      notesBuilt.block,
-      skeletonBlock,
-      `【精选正文片段（已按当前进度与提问相关性提取 ${ordered.length}/${validIndices.length} 段）】\n${assembled.join('\n\n')}`
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+    contextBlock: [stableContextBlock, dynamicContextBlock].filter(Boolean).join('\n\n'),
+    stableContextBlock,
+    dynamicContextBlock,
     sourceSummary: `《${doc.name}》· ${summaryDetail}${notesSuffix}`,
     citations: [
       {
@@ -401,8 +417,11 @@ export function buildKnowledgeBaseContext(
   charBudget: number = CONTEXT_CHAR_BUDGET
 ): KnowledgeBaseContextResult {
   if (docs.length === 0) {
+    const emptyBlock = `【知识库范围】${scopeLabel}\n（当前范围内暂无文档，请先在书架导入 PDF / EPUB / Markdown / TXT 文档）`
     return {
-      contextBlock: `【知识库范围】${scopeLabel}\n（当前范围内暂无文档，请先在书架导入 PDF / EPUB / Markdown / TXT 文档）`,
+      contextBlock: emptyBlock,
+      stableContextBlock: emptyBlock,
+      dynamicContextBlock: '',
       sourceSummary: `${scopeLabel}（暂无文档）`,
       citations: [],
       docCount: 0
@@ -411,7 +430,7 @@ export function buildKnowledgeBaseContext(
 
   const parsed = tokenizeQuery(query)
 
-  // 1) 构建紧凑的知识库文档目录地图
+  // 1) 构建静态的知识库文档目录地图（剥离动态阅读/翻译进度以保持 system 前缀稳定）
   const catalogLines: string[] = []
   let catalogChars = 0
   for (let dIdx = 0; dIdx < docs.length; dIdx++) {
@@ -428,7 +447,7 @@ export function buildKnowledgeBaseContext(
       .map((t) => `${t.en}=${t.zh}`)
       .join('；')
     const entry = `[D${dIdx + 1}] 《${doc.name}》${doc.title && doc.title !== doc.name ? `（${doc.title}）` : ''}
-  领域：${doc.profile?.domain || '未定位'}｜段数：${doc.pairs.length}｜已读：${doc.pct}%｜译完：${doc.translatedCount}/${doc.pairsCount}
+  领域：${doc.profile?.domain || '未定位'}｜段数：${doc.pairs.length}
   概述：${summary}${terms ? `\n  术语：${terms}` : ''}`
     if (catalogChars + entry.length > KB_CATALOG_BUDGET && catalogLines.length > 0) {
       catalogLines.push(`……（其余 ${docs.length - dIdx} 篇文档未展开目录）`)
@@ -572,16 +591,17 @@ export function buildKnowledgeBaseContext(
       ? `${scopeLabel}（共 ${docs.length} 篇）· 命中 ${hitDocNames}${moreTag} 共 ${pickedList.length} 处片段`
       : `${scopeLabel}（共 ${docs.length} 篇）· 文档目录地图`
 
+  const stableContextBlock = [
+    `【知识库范围】${scopeLabel}（共 ${docs.length} 篇文档）`,
+    `【知识库文档地图】\n${catalogLines.join('\n\n')}`
+  ].join('\n\n')
+  const dynamicContextBlock =
+    excerptBlocks.length > 0 ? `【跨文档检索命中的原文片段】\n${excerptBlocks.join('\n\n')}` : ''
+
   return {
-    contextBlock: [
-      `【知识库范围】${scopeLabel}（共 ${docs.length} 篇文档）`,
-      `【知识库文档地图】\n${catalogLines.join('\n\n')}`,
-      excerptBlocks.length > 0
-        ? `【跨文档检索命中的原文片段】\n${excerptBlocks.join('\n\n')}`
-        : ''
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
+    contextBlock: [stableContextBlock, dynamicContextBlock].filter(Boolean).join('\n\n'),
+    stableContextBlock,
+    dynamicContextBlock,
     sourceSummary,
     citations,
     docCount: docs.length

@@ -46,6 +46,61 @@ export function toPlainSelectionContext(
 }
 
 /**
+ * 合并同一划词会话中的新选区上下文：
+ * 当会话已有对话且新选区仍落在当前页（PDF 同页码，或流式文档在当前已锁定段落窗口内）时，
+ * 保持页级背景锚点不变，避免轻微滚屏或同页换词改写 system 整页上下文导致上游前缀缓存失效。
+ */
+export function mergeSelectionSessionContext(
+  current: Omit<SelectionAskContextInput, 'docId'>,
+  incoming: Omit<SelectionAskContextInput, 'docId'>,
+  hasActiveConversation: boolean
+): Omit<SelectionAskContextInput, 'docId'> {
+  const nextBase: Omit<SelectionAskContextInput, 'docId'> = {
+    ...incoming,
+    ...(Array.isArray(incoming.visibleParaIndices)
+      ? { visibleParaIndices: Array.from(incoming.visibleParaIndices) }
+      : {})
+  }
+  if (!hasActiveConversation) return nextBase
+
+  const samePdfPage =
+    typeof current.pageNumber === 'number' &&
+    typeof incoming.pageNumber === 'number' &&
+    current.pageNumber === incoming.pageNumber &&
+    (current.endPageNumber ?? current.pageNumber) === (incoming.endPageNumber ?? incoming.pageNumber)
+
+  if (samePdfPage) {
+    return {
+      ...current,
+      selectedText: incoming.selectedText,
+      sourceSide: incoming.sourceSide ?? current.sourceSide,
+      ...(incoming.paraIdx !== undefined ? { paraIdx: incoming.paraIdx } : {})
+    }
+  }
+
+  const currentVisible = Array.isArray(current.visibleParaIndices) ? current.visibleParaIndices : []
+  const sameFlowWindow =
+    current.pageNumber === undefined &&
+    incoming.pageNumber === undefined &&
+    typeof incoming.paraIdx === 'number' &&
+    currentVisible.length > 0 &&
+    incoming.paraIdx >= Math.min(...currentVisible) &&
+    incoming.paraIdx <= Math.max(...currentVisible)
+
+  if (sameFlowWindow) {
+    return {
+      ...current,
+      visibleParaIndices: Array.from(currentVisible),
+      paraIdx: incoming.paraIdx,
+      selectedText: incoming.selectedText,
+      sourceSide: incoming.sourceSide ?? current.sourceSide
+    }
+  }
+
+  return nextBase
+}
+
+/**
  * 构造发往主进程 IPC 的划词问答纯对象历史列表：
  * 1. 跳过报错气泡及其紧前那条触发失败的 user 提问，避免出现连续 role: 'user' 轮次；
  * 2. 仅输出纯 { role, content, quote? } 对象，剥离 Vue Proxy 与 UI 展示字段。

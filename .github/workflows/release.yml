@@ -1,9 +1,7 @@
 name: Build and Publish Desktop Release
 
+# 常规发版由内部三端 CI 统一编排；本工作流仅保留手动触发作为应急兜底
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -58,16 +56,12 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
           RELEASE_MIRROR_URL: ${{ secrets.RELEASE_MIRROR_URL || vars.RELEASE_MIRROR_URL }}
           RELEASE_SILENT_MIRROR_URL: ${{ secrets.RELEASE_SILENT_MIRROR_URL || vars.RELEASE_SILENT_MIRROR_URL }}
         run: |
           set -euo pipefail
           PKG_VER="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
-          if [ "$REF_TYPE" = "tag" ]; then
-            TAG="$REF_NAME"
-          elif [ -n "${INPUT_TAG:-}" ]; then
+          if [ -n "${INPUT_TAG:-}" ]; then
             TAG="$INPUT_TAG"
           else
             TAG="v${PKG_VER}"

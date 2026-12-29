@@ -16,6 +16,7 @@ import { saveDoc } from '../../src/main/storage/docstore.ts'
 import { askSelection } from '../../src/main/services/selectionAsk.ts'
 import {
   buildSelectionApiHistory,
+  mergeSelectionSessionContext,
   toPlainSelectionContext,
   type SelectionAskHistoryItem
 } from '../../src/renderer/src/core/selectionAskHelpers.ts'
@@ -172,6 +173,92 @@ async function run(): Promise<void> {
   assert(
     promptMessages[3].content === '在本页语境里哪一部分占主导？',
     'follow-up turn without new quote stays clean'
+  )
+  assert(
+    !sys.includes('【当前选中的引用文字'),
+    'system prompt excludes per-selection quote to keep page prefix cacheable'
+  )
+
+  // 3b. 同页连续划词 system 完全一致，且仅在历史无 quote 时将 selectedText 兜底固定注入首个 user
+  const pdfCtxSecondQuote = resolveSelectionContext(pdfDoc, {
+    selectedText: 'thylakoid lumen',
+    sourceSide: 'en',
+    pageNumber: 2
+  })
+  const secondQuoteMessages = buildSelectionAskMessages(pdfCtxSecondQuote, [
+    { role: 'user', quote: 'proton-motive force', content: 'Q1' },
+    { role: 'assistant', content: 'A1' },
+    { role: 'user', quote: 'thylakoid lumen', content: 'Q2' }
+  ])
+  assert(
+    secondQuoteMessages[0].content === sys,
+    'system prompt stays byte-identical when selecting another quote on the same PDF page'
+  )
+  const fallbackQuoteTurn1 = buildSelectionAskMessages(pdfCtxSecondQuote, [
+    { role: 'user', content: '解释这一句' }
+  ])
+  const fallbackQuoteTurn2 = buildSelectionAskMessages(pdfCtxSecondQuote, [
+    { role: 'user', content: '解释这一句' },
+    { role: 'assistant', content: 'A1' },
+    { role: 'user', content: '再举例说明' }
+  ])
+  assert(
+    fallbackQuoteTurn1[0].content === sys &&
+      fallbackQuoteTurn1[1].content.includes('> thylakoid lumen') &&
+      fallbackQuoteTurn2[1].content === fallbackQuoteTurn1[1].content &&
+      fallbackQuoteTurn2[3].content === '再举例说明',
+    'pins fallback context.selectedText to the first user message without rewriting prior turns'
+  )
+
+  // 3c. 同页会话锚定与块对齐历史裁剪
+  const lockedPdf = mergeSelectionSessionContext(
+    { selectedText: 'proton-motive force', sourceSide: 'en', pageNumber: 2, paraIdx: 1, fallbackPageText: 'orig page 2' },
+    { selectedText: 'thylakoid lumen', sourceSide: 'zh', pageNumber: 2, paraIdx: 2, fallbackPageText: 'slightly different' },
+    true
+  )
+  assert(
+    lockedPdf.fallbackPageText === 'orig page 2' &&
+      lockedPdf.selectedText === 'thylakoid lumen' &&
+      lockedPdf.paraIdx === 2,
+    'same PDF page selection reuses locked page context while updating selected quote and paraIdx'
+  )
+  const crossPdf = mergeSelectionSessionContext(
+    { selectedText: 'proton-motive force', sourceSide: 'en', pageNumber: 2, fallbackPageText: 'orig page 2' },
+    { selectedText: 'Calvin cycle', sourceSide: 'en', pageNumber: 3, fallbackPageText: 'page 3 text' },
+    true
+  )
+  assert(
+    crossPdf.pageNumber === 3 && crossPdf.fallbackPageText === 'page 3 text',
+    'cross-page PDF selection switches to the new page context'
+  )
+  const lockedFlow = mergeSelectionSessionContext(
+    { selectedText: 'a', sourceSide: 'en', paraIdx: 2, visibleParaIndices: [1, 2, 3, 4] },
+    { selectedText: 'b', sourceSide: 'en', paraIdx: 3, visibleParaIndices: [2, 3, 4, 5] },
+    true
+  )
+  assert(
+    lockedFlow.visibleParaIndices?.join(',') === '1,2,3,4' &&
+      lockedFlow.selectedText === 'b' &&
+      lockedFlow.paraIdx === 3,
+    'flow selection inside locked viewport window preserves visibleParaIndices while updating paraIdx'
+  )
+  const longAskHistory = Array.from({ length: 29 }, (_, idx) =>
+    idx % 2 === 0
+      ? {
+          role: 'user' as const,
+          content: `Q${idx / 2 + 1}`,
+          ...(idx === 0 ? { quote: 'proton-motive force' } : {})
+        }
+      : { role: 'assistant' as const, content: `A${(idx + 1) / 2}` }
+  )
+  const longAsk13 = buildSelectionAskMessages(pdfCtx, longAskHistory.slice(0, 25))
+  const longAsk15 = buildSelectionAskMessages(pdfCtx, longAskHistory)
+  assert(
+    longAsk13[1].role === 'user' &&
+      longAsk13[1].content === 'Q5' &&
+      longAsk13[17].content === 'Q13' &&
+      longAsk13.every((msg, idx) => msg.role === longAsk15[idx].role && msg.content === longAsk15[idx].content),
+    'selection ask history keeps evicted-quote follow-ups clean and prefix-identical across hysteresis window'
   )
 
   // 4. 非 PDF 流式文档（Markdown）：按当前视口可见段落组页 + 无 profile 降级
