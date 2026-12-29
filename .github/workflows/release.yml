@@ -1,0 +1,352 @@
+name: Build and Publish Desktop Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发版标签（如 v0.1.0；留空则使用 v<package.json version>）'
+        required: false
+        type: string
+      prerelease:
+        description: '标记为预发布（Pre-release）'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate and Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      build_website: ${{ steps.meta.outputs.build_website }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install JS dependencies
+        run: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
+
+      - name: Run typecheck, smoke tests, and Vite build
+        run: |
+          npm run typecheck
+          npm run test:smoke
+          npm run build
+
+      - name: Resolve release tag and version
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_MIRROR_URL: ${{ secrets.RELEASE_MIRROR_URL || vars.RELEASE_MIRROR_URL }}
+          RELEASE_SILENT_MIRROR_URL: ${{ secrets.RELEASE_SILENT_MIRROR_URL || vars.RELEASE_SILENT_MIRROR_URL }}
+        run: |
+          set -euo pipefail
+          PKG_VER="$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).version")"
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "${INPUT_TAG:-}" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="v${PKG_VER}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag format: $TAG (expected vX.Y.Z or vX.Y.Z-prerelease)" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          if [ "${INPUT_PRERELEASE:-false}" = "true" ] || [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+          BUILD_WEBSITE="false"
+          if [ -n "${RELEASE_MIRROR_URL:-}" ] || [ -n "${RELEASE_SILENT_MIRROR_URL:-}" ]; then
+            BUILD_WEBSITE="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "build_website=${BUILD_WEBSITE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release: tag=${TAG}, version=${VERSION}, prerelease=${PRERELEASE}, build_website=${BUILD_WEBSITE}"
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: mac
+            os: macos-latest
+            eb_flag: --mac
+            artifact_pattern: dist/insitu-*.dmg
+          - platform: win
+            os: windows-latest
+            eb_flag: --win
+            artifact_pattern: dist/insitu-*.exe
+          - platform: linux
+            os: ubuntu-latest
+            eb_flag: --linux
+            artifact_pattern: dist/insitu-*.AppImage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        shell: bash
+        run: npm ci --no-audit --no-fund
+
+      - name: Build channel installers
+        shell: bash
+        env:
+          READER_GITHUB_REPO: ${{ github.repository }}
+          READER_RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          READER_COMMIT_SHA: ${{ github.sha }}
+          READER_UPDATE_MIRROR_URL: ${{ secrets.RELEASE_MIRROR_URL || vars.RELEASE_MIRROR_URL }}
+          READER_UPDATE_FALLBACK_MIRROR_URL: ${{ secrets.RELEASE_FALLBACK_MIRROR_URL || vars.RELEASE_FALLBACK_MIRROR_URL }}
+          READER_UPDATE_SILENT_MIRROR_URL: ${{ secrets.RELEASE_SILENT_MIRROR_URL || vars.RELEASE_SILENT_MIRROR_URL }}
+          READER_WEBSITE_URL: ${{ secrets.RELEASE_WEBSITE_URL || vars.RELEASE_WEBSITE_URL }}
+          BUILD_WEBSITE: ${{ needs.validate.outputs.build_website }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+          EB_FLAG: ${{ matrix.eb_flag }}
+          ARTIFACT_PATTERN: ${{ matrix.artifact_pattern }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          # 未配置签名/公证密钥时，GitHub Actions 会注入空字符串环境变量；
+          # 必须显式 unset，避免 electron-builder 将空 CSC_LINK 解析为当前目录路径而报错
+          if [ -z "${CSC_LINK:-}" ]; then unset CSC_LINK; fi
+          if [ -z "${CSC_KEY_PASSWORD:-}" ]; then unset CSC_KEY_PASSWORD; fi
+          if [ -z "${APPLE_ID:-}" ]; then unset APPLE_ID; fi
+          if [ -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]; then unset APPLE_APP_SPECIFIC_PASSWORD; fi
+          if [ -z "${APPLE_TEAM_ID:-}" ]; then unset APPLE_TEAM_ID; fi
+          if [ -z "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+
+          # Vite / 主进程只编译一次，随后按渠道分别注入 build-info.json 打包
+          npm run build
+
+          # 1. GitHub Release 渠道包（仅走 GitHub Releases 更新）
+          rm -rf dist dist-channels
+          mkdir -p dist-channels/github
+          node scripts/write-build-info.mjs --sync-version "$RELEASE_VERSION" --channel github
+          npx electron-builder "$EB_FLAG" --publish never
+          cp $ARTIFACT_PATTERN dist-channels/github/
+          ls -lh dist-channels/github/
+
+          # 2. 官网渠道包（后台静默与手动下载分源更新，独立于 GitHub Releases 渠道）
+          if [ "$BUILD_WEBSITE" = "true" ]; then
+            rm -rf dist
+            mkdir -p dist-channels/website
+            node scripts/write-build-info.mjs --sync-version "$RELEASE_VERSION" --channel website
+            npx electron-builder "$EB_FLAG" --publish never
+            cp $ARTIFACT_PATTERN dist-channels/website/
+            ls -lh dist-channels/website/
+          fi
+
+      - name: Upload GitHub channel installer artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installers-github-${{ matrix.platform }}
+          path: dist-channels/github/*
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload website channel installer artifacts
+        if: needs.validate.outputs.build_website == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: installers-website-${{ matrix.platform }}
+          path: dist-channels/website/*
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish Releases
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download GitHub channel installer artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: installers-github-*
+          path: release-assets-github
+          merge-multiple: true
+
+      - name: Generate GitHub channel SHA256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets-github
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<EOF
+          ## 原页 · Insitu ${TAG}
+
+          ### 安装包说明
+
+          - **macOS (Apple Silicon / M 系列)**：\`insitu-${VERSION}-mac-arm64.dmg\`
+          - **macOS (Intel)**：\`insitu-${VERSION}-mac-x64.dmg\`
+          - **Windows (x64)**：\`insitu-${VERSION}-win-x64.exe\`
+          - **Linux (x64)**：\`insitu-${VERSION}-linux-x86_64.AppImage\`
+          - **校验文件**：\`SHA256SUMS.txt\`
+
+          ### 首次打开提示（未签名构建）
+
+          - **macOS**：将应用拖入 \`/Applications\` 后，若系统提示「无法验证开发者」或「已损坏」，请在「系统设置 → 隐私与安全性」点击「仍要打开」，或在终端执行：
+            \`\`\`bash
+            xattr -cr "/Applications/原页.app"
+            \`\`\`
+          - **Windows**：若出现 SmartScreen 提示，点击「更多信息 → 仍要运行」即可。
+          - **Linux**：赋予可执行权限后运行 \`chmod +x insitu-${VERSION}-linux-x86_64.AppImage\`。
+          EOF
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets-github/* --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --title "原页 · Insitu ${TAG}" --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"
+          else
+            EXTRA_ARGS=()
+            if [ "$PRERELEASE" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" release-assets-github/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "原页 · Insitu ${TAG}" \
+              --notes-file release-notes.md \
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+          fi
+
+      - name: Download website channel installer artifacts
+        if: needs.validate.outputs.build_website == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: installers-website-*
+          path: release-assets-website
+          merge-multiple: true
+
+      - name: Sync website release to object storage
+        if: needs.validate.outputs.build_website == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          RELEASE_WEBSITE_URL: ${{ secrets.RELEASE_WEBSITE_URL || vars.RELEASE_WEBSITE_URL }}
+          MIRROR_S3_BUCKET: ${{ secrets.MIRROR_S3_BUCKET }}
+          MIRROR_S3_ENDPOINT: ${{ secrets.MIRROR_S3_ENDPOINT }}
+          MIRROR_S3_PREFIX: ${{ secrets.MIRROR_S3_PREFIX || vars.MIRROR_S3_PREFIX || 'insitu/releases' }}
+          MIRROR_S3_ADDRESSING_STYLE: ${{ secrets.MIRROR_S3_ADDRESSING_STYLE || vars.MIRROR_S3_ADDRESSING_STYLE }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.MIRROR_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.MIRROR_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.MIRROR_S3_REGION || vars.MIRROR_S3_REGION || 'us-east-1' }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+        run: |
+          set -euo pipefail
+          if [[ -z "$MIRROR_S3_BUCKET" || -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" ]]; then
+            echo '未配置对象存储，跳过同步。'
+            exit 0
+          fi
+
+          (
+            cd release-assets-website
+            sha256sum * > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+          if [[ -n "$MIRROR_S3_ENDPOINT" ]]; then
+            export AWS_ENDPOINT_URL="$MIRROR_S3_ENDPOINT"
+          fi
+          # 部分 S3 兼容对象存储接口要求虚拟主机样式（virtual-hosted style）
+          if [[ "${MIRROR_S3_ADDRESSING_STYLE:-}" == "virtual" || "${MIRROR_S3_ENDPOINT:-}" == *".aliyuncs.com"* ]]; then
+            aws configure set default.s3.addressing_style virtual
+          fi
+          prefix="${MIRROR_S3_PREFIX#/}"
+          prefix="${prefix%/}"
+          destination="s3://${MIRROR_S3_BUCKET}${prefix:+/$prefix}"
+          aws s3 cp release-assets-website/ "$destination/$TAG/" --recursive \
+            --cache-control 'public, max-age=31536000, immutable' --only-show-errors
+
+          # 只用 GitHub 当前最新正式版更新官网清单指针；预发布和旧版补发仅同步版本目录。
+          if [[ "$PRERELEASE" == 'true' ]]; then exit 0; fi
+          release_json="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,name,publishedAt,body)"
+          RELEASE_JSON="$release_json" WEBSITE_URL="${RELEASE_WEBSITE_URL:-}" python3 - "$TAG" "$VERSION" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          tag, version = sys.argv[1:]
+          release = json.loads(os.environ['RELEASE_JSON'])
+          if release['tagName'] != tag:
+              sys.exit(0)
+
+          manifest = {
+              'version': version,
+              'tagName': tag,
+              'name': release['name'],
+              'publishedAt': release['publishedAt'],
+              'htmlUrl': os.environ.get('WEBSITE_URL', '').strip(),
+              'notes': release['body'],
+              'assets': [
+                  {'name': path.name, 'path': f'{tag}/{path.name}', 'size': path.stat().st_size}
+                  for path in sorted(Path('release-assets-website').iterdir()) if path.is_file()
+              ],
+          }
+          Path('latest.json').write_text(json.dumps(manifest, ensure_ascii=False) + '\n', encoding='utf-8')
+          PY
+
+          if [[ -f latest.json ]]; then
+            aws s3 cp latest.json "$destination/latest.json" \
+              --content-type application/json --cache-control 'public, max-age=300' --only-show-errors
+          fi

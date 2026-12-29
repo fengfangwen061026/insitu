@@ -1,0 +1,8 @@
+export type { SniffedContentKind } from './sniff'
+export { extractIworkPreviewPdf, sniffBufferKind, sniffKindToDocFormat } from './sniff'
+export type { Ole2CompoundFile } from './ole2'
+export { parseOle2 } from './ole2'
+export { parseLegacyDoc } from './doc'
+export { parseLegacyPpt } from './ppt'
+export { parseLegacyXls } from './xls'
+export { parseRtf } from './rtf'

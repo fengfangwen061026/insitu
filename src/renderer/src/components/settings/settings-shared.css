@@ -1,0 +1,370 @@
+/* Shared card & form primitives scoped to Settings subpages */
+.settings-subpage {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-subpage .pref-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  transition: border-color 0.25s var(--ease-out), box-shadow 0.25s var(--ease-out);
+}
+
+.settings-subpage .pref-card-head {
+  padding: 15px 22px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-subpage .pref-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  color: var(--ink-primary);
+}
+
+.settings-subpage .pref-icon {
+  color: var(--accent);
+}
+
+.settings-subpage .head-pill {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--ink-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.settings-subpage .head-pill.ok {
+  color: var(--sage);
+  background: var(--sage-soft);
+  border-color: var(--sage-border);
+}
+
+.settings-subpage .head-pill.warn {
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+}
+
+.settings-subpage .pref-card-body {
+  padding: 20px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-subpage .size-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.settings-subpage .size-row input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.settings-subpage .size-val {
+  min-width: 48px;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.settings-subpage .desc {
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+  line-height: var(--leading-relaxed);
+}
+
+.settings-subpage .desc b {
+  color: var(--ink-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.settings-subpage .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.settings-subpage .meta-grid {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.settings-subpage .meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 14px;
+  font-size: var(--text-sm);
+}
+
+.settings-subpage .meta-row + .meta-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-subpage .meta-key {
+  width: 72px;
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.settings-subpage .meta-val {
+  color: var(--ink-primary);
+  word-break: break-all;
+}
+
+.settings-subpage .meta-val.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.settings-subpage .result {
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  padding: 10px 13px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  word-break: break-all;
+}
+
+.settings-subpage .result.ok {
+  background: var(--sage-soft);
+  border-color: var(--sage-border);
+  color: var(--sage);
+}
+
+.settings-subpage .warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: var(--amber);
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-border);
+  border-radius: var(--radius-sm);
+  padding: 9px 12px;
+  line-height: var(--leading-normal);
+}
+
+.settings-subpage .spinning {
+  animation: spin 0.8s linear infinite;
+}
+
+/* Shared Setting Rows, Segmented Controls & Toggle Switches */
+.settings-subpage .setting-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-subpage .setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 0;
+}
+
+.settings-subpage .setting-row:first-child {
+  padding-top: 0;
+}
+
+.settings-subpage .setting-row:last-child {
+  padding-bottom: 0;
+}
+
+.settings-subpage .setting-row + .setting-row,
+.settings-subpage .motion-collapse + .setting-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-subpage .setting-row.stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.settings-subpage .setting-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.settings-subpage .setting-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  color: var(--ink-primary);
+}
+
+.settings-subpage .setting-hint {
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  color: var(--ink-muted);
+}
+
+.settings-subpage .seg-control {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-recessed);
+}
+
+.settings-subpage .seg-control.inline {
+  display: inline-grid;
+  flex-shrink: 0;
+}
+
+.settings-subpage .seg-control button {
+  border: none;
+  background: transparent;
+  padding: 6px 11px;
+  border-radius: 6px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.2s var(--ease-decel),
+    color 0.18s var(--ease-decel),
+    box-shadow 0.22s var(--ease-decel),
+    transform var(--dur-spring) var(--ease-spring-snappy);
+}
+
+.settings-subpage .seg-control button:hover:not(.active) {
+  color: var(--ink-primary);
+}
+
+.settings-subpage .seg-control button:active {
+  transform: scale(0.96);
+  transition-duration: var(--dur-press);
+}
+
+.settings-subpage .seg-control button.active {
+  background: var(--bg-elevated);
+  color: var(--ink-primary);
+  font-weight: var(--weight-semibold);
+  box-shadow: var(--shadow-xs);
+}
+
+.settings-subpage .toggle-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-recessed);
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.24s var(--ease-decel),
+    border-color 0.24s var(--ease-decel),
+    box-shadow 0.22s var(--ease-decel);
+}
+
+.settings-subpage .toggle-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-xs);
+  transition:
+    transform var(--dur-spring) var(--ease-spring-snappy),
+    width 0.16s var(--ease-decel),
+    background-color 0.22s var(--ease-decel);
+}
+
+.settings-subpage .toggle-switch:active::after {
+  width: 20px;
+}
+
+.settings-subpage .toggle-switch[aria-checked='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.settings-subpage .toggle-switch[aria-checked='true']::after {
+  transform: translateX(16px);
+  background: var(--ink-inverse);
+}
+
+.settings-subpage .toggle-switch[aria-checked='true']:active::after {
+  transform: translateX(12px);
+}
+
+.settings-subpage .toggle-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.settings-subpage .ui-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 70px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  outline: none;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+
+.settings-subpage .ui-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.settings-subpage .ui-textarea::placeholder {
+  color: var(--ink-faint);
+}
+
+@media (max-width: 600px) {
+  .settings-subpage .setting-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .settings-subpage .seg-control.inline {
+    width: 100%;
+  }
+}

@@ -1,0 +1,847 @@
+/* ==========================================================================
+   Bilingual Reader — Linear & Physical Damping Motion System
+   真实二阶质量-弹簧-阻尼曲线 · 呼吸律动 · 空间连续页面/浮层过渡
+   ========================================================================== */
+
+:root {
+  /* 物理阻尼弹簧曲线（由二阶微分方程精确采样，Electron 33 / Chromium 130 原生支持） */
+  --ease-spring-snappy: linear(
+    0, 0.0387, 0.1334, 0.2577, 0.3922, 0.5236, 0.6436, 0.7474,
+    0.8331, 0.901, 0.9523, 0.9891, 1.0139, 1.029, 1.0367, 1.0391,
+    1.0378, 1.0342, 1.0294, 1.0242, 1.019, 1.0143, 1.0102, 1.0068,
+    1.0041, 1.002, 1.0005, 0.9995, 1
+  );
+  --ease-spring-gentle: linear(
+    0, 0.0406, 0.1365, 0.258, 0.3857, 0.5075, 0.6167, 0.7102,
+    0.7875, 0.8492, 0.8972, 0.9334, 0.9599, 0.9786, 0.9913, 0.9996,
+    1.0045, 1.007, 1.0081, 1.008, 1.0074, 1.0065, 1.0055, 1.0045,
+    1.0035, 1.0027, 1.002, 1.0015, 1
+  );
+  --ease-spring-bouncy: linear(
+    0, 0.0618, 0.2096, 0.3957, 0.5852, 0.755, 0.8925, 0.9935,
+    1.0592, 1.0948, 1.1068, 1.1022, 1.0875, 1.0679, 1.0475, 1.0289,
+    1.0136, 1.0022, 0.9946, 0.9903, 0.9886, 0.9889, 0.9903, 0.9924,
+    0.9946, 0.9966, 0.9983, 0.9996, 1
+  );
+
+  /* 无过冲丝滑曲线 */
+  --ease-decel: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-accel: cubic-bezier(0.4, 0, 1, 1);
+  --ease-breath: cubic-bezier(0.42, 0, 0.58, 1);
+
+  /* 动效时长阶梯 */
+  --dur-press: 90ms;
+  --dur-fast: 150ms;
+  --dur-normal: 260ms;
+  --dur-spring: 420ms;
+  --dur-spring-gentle: 440ms;
+  --dur-spring-bouncy: 480ms;
+  --dur-page-out: 130ms;
+  --dur-page-in: 310ms;
+  --dur-breath: 2.8s;
+  --dur-breath-slow: 4.8s;
+}
+
+/* ===== 主题水墨晕染柔切（仅在切换瞬间挂 340ms，平时零开销） ===== */
+:root.theme-transitioning,
+:root.theme-transitioning body,
+:root.theme-transitioning .app-header,
+:root.theme-transitioning .view,
+:root.theme-transitioning .reader-view,
+:root.theme-transitioning aside,
+:root.theme-transitioning section,
+:root.theme-transitioning .pane,
+:root.theme-transitioning .pref-card,
+:root.theme-transitioning .doc-row,
+:root.theme-transitioning .modal-surface,
+:root.theme-transitioning .word-card {
+  transition:
+    background-color 0.32s var(--ease-decel),
+    color 0.28s var(--ease-decel),
+    border-color 0.3s var(--ease-decel),
+    box-shadow 0.3s var(--ease-decel) !important;
+}
+
+/* ===== 核心呼吸与物理关键帧原语 ===== */
+
+/* 双层柔和呼吸圆点（用于导入、实时翻译、新版提醒） */
+@keyframes motion-breath-dot {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.96;
+    box-shadow: 0 0 0 0 var(--accent-ring);
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 1;
+    box-shadow: 0 0 0 5px transparent;
+  }
+}
+
+@keyframes motion-breath-danger-dot {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 var(--danger-border);
+  }
+  50% {
+    transform: scale(1.15);
+    box-shadow: 0 0 0 5px transparent;
+  }
+}
+
+/* 边框/光晕柔和呼吸（用于 AI 流式回复、导览聚光环、更新可用按钮） */
+@keyframes motion-breath-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--accent-soft), var(--shadow-xs);
+    border-color: var(--border-subtle);
+  }
+  50% {
+    box-shadow: 0 0 0 4px var(--accent-soft), var(--shadow-sm);
+    border-color: var(--accent-ring);
+  }
+}
+
+/* 导览聚焦环呼吸光晕 */
+@keyframes motion-spotlight-breath {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px var(--accent-ring), var(--shadow-md);
+  }
+  50% {
+    box-shadow: 0 0 0 8px var(--accent-soft), var(--shadow-md);
+  }
+}
+
+/* 静息空态与勋章极克制悬浮呼吸 */
+@keyframes motion-breath-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+/* 柔和文字/光标呼吸（替代生硬的 steps(2) 闪动） */
+@keyframes motion-breath-fade {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.34;
+  }
+}
+
+/* 进度条内线形流光呼吸扫描 */
+@keyframes motion-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+/* AI 思考三点物理波浪呼吸 */
+@keyframes motion-wave-dot {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0) scale(0.84);
+    opacity: 0.42;
+  }
+  40% {
+    transform: translateY(-3.5px) scale(1.12);
+    opacity: 1;
+  }
+}
+
+/* 弹性勾选/勋章绽放 */
+@keyframes motion-badge-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 阻尼滑入上浮（替代旧的简单 fade-slide-up） */
+@keyframes motion-spring-up {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Toast 刷新脉冲 */
+@keyframes motion-toast-bump {
+  0% {
+    transform: translate(-50%, 0) scale(0.95);
+  }
+  55% {
+    transform: translate(-50%, -2px) scale(1.025);
+  }
+  100% {
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* ===== 通用呼吸组件原语 ===== */
+.breath-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.breath-dots > span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: motion-wave-dot 1.35s var(--ease-breath) infinite;
+}
+
+.breath-dots > span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.breath-dots > span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+.progress-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.progress-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
+  );
+  animation: motion-shimmer 1.8s var(--ease-breath) infinite;
+  pointer-events: none;
+}
+
+/* ===== 全局按钮与顶栏交互物理阻尼触感（按下快收 · 松手弹簧回弹） ===== */
+.btn,
+.mini-btn,
+.header-icon-btn,
+.update-btn,
+.app-brand {
+  transition:
+    background-color 0.2s var(--ease-decel),
+    border-color 0.2s var(--ease-decel),
+    color 0.18s var(--ease-decel),
+    box-shadow 0.24s var(--ease-decel),
+    opacity 0.18s var(--ease-decel),
+    transform var(--dur-spring) var(--ease-spring-snappy);
+}
+
+.btn:hover:not(:disabled),
+.update-btn:hover:not(:disabled) {
+  transform: translateY(-0.5px);
+}
+
+.btn-primary:hover:not(:disabled) {
+  box-shadow: 0 4px 12px var(--accent-ring), var(--shadow-xs);
+}
+
+.btn:active:not(:disabled),
+.mini-btn:active:not(:disabled),
+.header-icon-btn:active:not(:disabled),
+.update-btn:active:not(:disabled),
+.app-brand:active {
+  transform: scale(0.962) translateY(0.5px);
+  transition-duration: var(--dur-press);
+  transition-timing-function: var(--ease-decel);
+}
+
+.btn-icon:active:not(:disabled),
+.header-icon-btn.icon-only:active:not(:disabled) {
+  transform: scale(0.91);
+}
+
+/* 品牌图标微抬与按压反馈 */
+.brand-mark {
+  transition:
+    transform var(--dur-spring) var(--ease-spring-snappy),
+    box-shadow 0.24s var(--ease-decel);
+}
+
+.app-brand:hover .brand-mark {
+  transform: translateY(-1px) scale(1.04);
+  box-shadow: 0 4px 12px rgba(109, 59, 34, 0.26);
+}
+
+.app-brand:active .brand-mark {
+  transform: scale(0.94);
+  transition-duration: var(--dur-press);
+}
+
+/* 左下角设置齿轮悬停柔转 */
+.dock-settings-btn svg {
+  transition: transform var(--dur-spring) var(--ease-spring-snappy);
+}
+
+.dock-settings-btn:hover svg {
+  transform: rotate(36deg);
+}
+
+.dock-settings-btn.active svg {
+  transform: rotate(65deg);
+}
+
+/* 顶栏分段导航物理阻尼胶囊滑块 */
+.nav-segmented {
+  position: relative;
+}
+
+.nav-segmented .nav-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-xs);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, width, opacity;
+  transition:
+    transform var(--dur-spring) var(--ease-spring-snappy),
+    width var(--dur-spring) var(--ease-spring-snappy),
+    opacity 0.2s var(--ease-decel);
+}
+
+.nav-segmented .nav-indicator.no-animate {
+  transition: none !important;
+}
+
+.nav-segmented .nav-tab {
+  position: relative;
+  z-index: 1;
+  transition:
+    color 0.2s var(--ease-decel),
+    background-color 0.2s var(--ease-decel),
+    transform var(--dur-spring) var(--ease-spring-snappy);
+}
+
+.nav-segmented .nav-tab:active {
+  transform: scale(0.96);
+  transition-duration: var(--dur-press);
+}
+
+.nav-segmented.has-indicator .nav-tab.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 更新按钮与圆点呼吸 */
+.update-btn.available {
+  animation: motion-breath-glow var(--dur-breath) var(--ease-breath) infinite;
+}
+
+.update-dot {
+  animation: motion-breath-danger-dot 2.4s var(--ease-breath) infinite;
+}
+
+/* ===== 通用侧边栏垂直线形滑轨（书架 / 单词本 / 设置共用） ===== */
+.motion-rail-list {
+  position: relative;
+}
+
+.motion-rail-indicator {
+  position: absolute;
+  left: 4px;
+  top: 0;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-ring);
+  pointer-events: none;
+  z-index: 2;
+  will-change: transform, height, opacity;
+  transition:
+    transform var(--dur-spring) var(--ease-spring-snappy),
+    height var(--dur-spring) var(--ease-spring-snappy),
+    opacity 0.2s var(--ease-decel);
+}
+
+.motion-rail-indicator.no-animate {
+  transition: none !important;
+}
+
+/* ===== 通用横向分段器胶囊滑块（阅读器模式 / AI 助手模式共用） ===== */
+.motion-seg-track {
+  position: relative;
+}
+
+.motion-seg-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-xs);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, width, opacity;
+  transition:
+    transform var(--dur-spring) var(--ease-spring-snappy),
+    width var(--dur-spring) var(--ease-spring-snappy),
+    opacity 0.18s var(--ease-decel);
+}
+
+.motion-seg-indicator.no-animate {
+  transition: none !important;
+}
+
+.motion-seg-track > button {
+  position: relative;
+  z-index: 1;
+}
+
+.motion-seg-track.has-indicator > button.on,
+.motion-seg-track.has-indicator > button.active {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* ===== 物理阻尼应用舞台（约束主视图过渡边界） ===== */
+.app-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+/* ===== Toast 物理弹入与刷新反馈 ===== */
+.toast {
+  transition:
+    opacity 0.22s var(--ease-decel),
+    transform var(--dur-spring-bouncy) var(--ease-spring-bouncy);
+  transform: translate(-50%, 14px) scale(0.94);
+}
+
+.toast.show {
+  opacity: 0.96;
+  transform: translate(-50%, 0) scale(1);
+}
+
+.toast.show.bump {
+  animation: motion-toast-bump 0.34s var(--ease-spring-snappy);
+}
+
+/* ===== Vue <Transition> 全局预设家族 ===== */
+
+/* 1. 主视图方向性空间切换（App.vue） */
+.view-slide-left-enter-active,
+.view-slide-right-enter-active,
+.view-fade-enter-active {
+  transition:
+    opacity var(--dur-page-in) var(--ease-decel),
+    transform var(--dur-page-in) var(--ease-spring-gentle);
+  will-change: opacity, transform;
+}
+
+.view-slide-left-leave-active,
+.view-slide-right-leave-active,
+.view-fade-leave-active {
+  transition:
+    opacity var(--dur-page-out) var(--ease-accel),
+    transform var(--dur-page-out) var(--ease-accel);
+  will-change: opacity, transform;
+}
+
+.view-slide-left-enter-from {
+  opacity: 0;
+  transform: translateX(16px) scale(0.996);
+}
+
+.view-slide-left-leave-to {
+  opacity: 0;
+  transform: translateX(-10px) scale(0.996);
+}
+
+.view-slide-right-enter-from {
+  opacity: 0;
+  transform: translateX(-16px) scale(0.996);
+}
+
+.view-slide-right-leave-to {
+  opacity: 0;
+  transform: translateX(10px) scale(0.996);
+}
+
+.view-fade-enter-from,
+.view-fade-leave-to {
+  opacity: 0;
+  transform: scale(0.994);
+}
+
+/* 2. 设置子页面纵向平滑切换（SettingsView.vue） */
+.subpage-slide-down-enter-active,
+.subpage-slide-up-enter-active {
+  transition:
+    opacity 0.26s var(--ease-decel),
+    transform 0.34s var(--ease-spring-gentle);
+}
+
+.subpage-slide-down-leave-active,
+.subpage-slide-up-leave-active {
+  transition:
+    opacity 0.12s var(--ease-accel),
+    transform 0.12s var(--ease-accel);
+}
+
+.subpage-slide-down-enter-from {
+  opacity: 0;
+  transform: translateY(14px);
+}
+
+.subpage-slide-down-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.subpage-slide-up-enter-from {
+  opacity: 0;
+  transform: translateY(-14px);
+}
+
+.subpage-slide-up-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+/* 3. 同页舞台形态切换（词表 ↔ 闪卡、空态 ↔ 列表、导览步骤） */
+.stage-morph-enter-active {
+  transition:
+    opacity 0.26s var(--ease-decel),
+    transform 0.34s var(--ease-spring-gentle);
+}
+
+.stage-morph-leave-active {
+  transition:
+    opacity 0.13s var(--ease-accel),
+    transform 0.13s var(--ease-accel);
+}
+
+.stage-morph-enter-from {
+  opacity: 0;
+  transform: translateY(10px) scale(0.988);
+}
+
+.stage-morph-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.992);
+}
+
+/* 4. 模态弹窗（遮罩淡入淡出 + 卡片物理阻尼缩放，同步时长避免弹簧被提前截断） */
+.modal-spring-enter-active {
+  transition: opacity var(--dur-spring) var(--ease-decel) !important;
+}
+
+.modal-spring-leave-active {
+  transition: opacity 0.18s var(--ease-accel) !important;
+}
+
+.modal-spring-enter-active .modal-surface {
+  animation: none !important;
+  transition:
+    opacity 0.24s var(--ease-decel),
+    transform var(--dur-spring) var(--ease-spring-snappy) !important;
+}
+
+.modal-spring-leave-active .modal-surface {
+  animation: none !important;
+  transition:
+    opacity 0.15s var(--ease-accel),
+    transform 0.16s var(--ease-accel) !important;
+}
+
+.modal-spring-enter-from,
+.modal-spring-leave-to {
+  opacity: 0;
+}
+
+.modal-spring-enter-from .modal-surface {
+  opacity: 0;
+  transform: translateY(12px) scale(0.955);
+}
+
+.modal-spring-leave-to .modal-surface {
+  opacity: 0;
+  transform: translateY(6px) scale(0.972);
+}
+
+/* 5. 右上锚点 Popover 物理阻尼弹出（缩放 / 更多工具） */
+.popover-spring-enter-active {
+  animation: none !important;
+  transform-origin: top right;
+  transition:
+    opacity 0.2s var(--ease-decel),
+    transform var(--dur-spring) var(--ease-spring-snappy) !important;
+}
+
+.popover-spring-leave-active {
+  animation: none !important;
+  transform-origin: top right;
+  transition:
+    opacity 0.14s var(--ease-accel),
+    transform 0.15s var(--ease-accel) !important;
+}
+
+.popover-spring-enter-from {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.94);
+}
+
+.popover-spring-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.96);
+}
+
+/* 6. 查词浮窗 / 划词 AI 悬浮窗物理阻尼浮现 */
+.float-spring-enter-active {
+  animation: none !important;
+  transition:
+    opacity 0.24s var(--ease-decel),
+    transform var(--dur-spring) var(--ease-spring-snappy) !important;
+}
+
+.float-spring-leave-active {
+  animation: none !important;
+  transition:
+    opacity 0.15s var(--ease-accel),
+    transform 0.16s var(--ease-accel) !important;
+}
+
+.float-spring-enter-from {
+  opacity: 0;
+  transform: translateY(10px) scale(0.955);
+}
+
+.float-spring-leave-to {
+  opacity: 0;
+  transform: translateY(6px) scale(0.97);
+}
+
+/* 7. 划词快捷条（区分选区上方 / 下方，根与子同步时长确保弹簧完整收敛） */
+.selection-pop-enter-active,
+.selection-pop-below-enter-active {
+  transition: opacity 0.34s var(--ease-decel) !important;
+}
+
+.selection-pop-leave-active,
+.selection-pop-below-leave-active {
+  transition: opacity 0.14s var(--ease-accel) !important;
+}
+
+.selection-pop-enter-from,
+.selection-pop-leave-to,
+.selection-pop-below-enter-from,
+.selection-pop-below-leave-to {
+  opacity: 0;
+}
+
+.selection-pop-enter-active .selection-bar-inner,
+.selection-pop-below-enter-active .selection-bar-inner {
+  animation: none !important;
+  transition:
+    opacity 0.18s var(--ease-decel),
+    transform 0.34s var(--ease-spring-snappy) !important;
+}
+
+.selection-pop-leave-active .selection-bar-inner,
+.selection-pop-below-leave-active .selection-bar-inner {
+  animation: none !important;
+  transition:
+    opacity 0.12s var(--ease-accel),
+    transform 0.13s var(--ease-accel) !important;
+}
+
+.selection-pop-enter-from .selection-bar-inner {
+  opacity: 0;
+  transform: translateY(6px) scale(0.92);
+}
+
+.selection-pop-leave-to .selection-bar-inner {
+  opacity: 0;
+  transform: translateY(4px) scale(0.94);
+}
+
+.selection-pop-below-enter-from .selection-bar-inner {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.92);
+}
+
+.selection-pop-below-leave-to .selection-bar-inner {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.94);
+}
+
+/* 8. 右侧 AI 助手面板平滑滑入与宽度推拉（零内部换行抖动） */
+.drawer-right-enter-active {
+  transition:
+    margin-right var(--dur-spring-gentle) var(--ease-spring-gentle),
+    transform var(--dur-spring-gentle) var(--ease-spring-gentle),
+    opacity 0.24s var(--ease-decel);
+  will-change: margin-right, transform, opacity;
+}
+
+.drawer-right-leave-active {
+  transition:
+    margin-right 0.24s var(--ease-decel),
+    transform 0.24s var(--ease-decel),
+    opacity 0.18s var(--ease-accel);
+  will-change: margin-right, transform, opacity;
+}
+
+.drawer-right-enter-from,
+.drawer-right-leave-to {
+  margin-right: calc(-1 * var(--panel-w, 360px));
+  transform: translateX(18px);
+  opacity: 0;
+}
+
+/* 9. 底部 PDF 选段取词托盘滑入滑出 */
+.tray-slide-up-enter-active {
+  transition:
+    opacity 0.22s var(--ease-decel),
+    transform 0.36s var(--ease-spring-gentle);
+}
+
+.tray-slide-up-leave-active {
+  transition:
+    opacity 0.16s var(--ease-accel),
+    transform 0.18s var(--ease-accel);
+}
+
+.tray-slide-up-enter-from,
+.tray-slide-up-leave-to {
+  opacity: 0;
+  transform: translateY(18px);
+}
+
+/* 10. 遮罩淡入淡出（拖拽导入遮罩 / 引导遮罩） */
+.overlay-fade-enter-active {
+  transition: opacity 0.24s var(--ease-decel);
+}
+
+.overlay-fade-leave-active {
+  transition: opacity 0.18s var(--ease-accel);
+}
+
+.overlay-fade-enter-from,
+.overlay-fade-leave-to {
+  opacity: 0;
+}
+
+/* 11. 图标轻盈旋切（主题按钮图标切换） */
+.icon-spin-enter-active {
+  transition:
+    opacity 0.18s var(--ease-decel),
+    transform 0.34s var(--ease-spring-snappy);
+}
+
+.icon-spin-leave-active {
+  transition:
+    opacity 0.11s var(--ease-accel),
+    transform 0.12s var(--ease-accel);
+}
+
+.icon-spin-enter-from {
+  opacity: 0;
+  transform: rotate(-48deg) scale(0.62);
+}
+
+.icon-spin-leave-to {
+  opacity: 0;
+  transform: rotate(48deg) scale(0.62);
+}
+
+/* 12. 迷你元素/标签弹性显隐 */
+.chip-pop-enter-active {
+  transition:
+    opacity 0.18s var(--ease-decel),
+    transform 0.34s var(--ease-spring-bouncy);
+}
+
+.chip-pop-leave-active {
+  transition:
+    opacity 0.12s var(--ease-accel),
+    transform 0.14s var(--ease-accel);
+}
+
+.chip-pop-enter-from,
+.chip-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.76);
+}
+
+/* ===== 无障碍降级：尊重系统「减弱动态效果」 ===== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+
+  .view-slide-left-enter-from,
+  .view-slide-left-leave-to,
+  .view-slide-right-enter-from,
+  .view-slide-right-leave-to,
+  .subpage-slide-down-enter-from,
+  .subpage-slide-down-leave-to,
+  .subpage-slide-up-enter-from,
+  .subpage-slide-up-leave-to,
+  .stage-morph-enter-from,
+  .stage-morph-leave-to,
+  .modal-spring-enter-from .modal-surface,
+  .modal-spring-leave-to .modal-surface,
+  .popover-spring-enter-from,
+  .popover-spring-leave-to,
+  .float-spring-enter-from,
+  .float-spring-leave-to,
+  .tray-slide-up-enter-from,
+  .tray-slide-up-leave-to,
+  .icon-spin-enter-from,
+  .icon-spin-leave-to {
+    transform: none !important;
+  }
+
+  .nav-segmented .nav-indicator,
+  .motion-rail-indicator,
+  .motion-seg-indicator,
+  .drawer-right-enter-active,
+  .drawer-right-leave-active {
+    transition-duration: 0.08s !important;
+    transition-timing-function: linear !important;
+  }
+}
