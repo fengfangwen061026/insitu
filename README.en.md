@@ -10,7 +10,7 @@
   <a href="./README.md">简体中文</a> · <strong>English</strong>
 </p>
 
-In-Situ PDF Typesetting · Full-Document Glossary Pre-Read · Contextual Lookup & Flashcards · Selection Ask AI · `doc-tutor` Guided Reading
+In-Situ PDF Typesetting · Full-Document Glossary Pre-Read · Contextual Lookup & Flashcards · Selection Ask AI · Stateful Guided Reading
 
 <p>
   <img src="https://img.shields.io/badge/License-Apache--2.0-007447?style=flat-square" alt="Apache-2.0 License" />
@@ -23,6 +23,7 @@ In-Situ PDF Typesetting · Full-Document Glossary Pre-Read · Contextual Lookup 
 
 <p>
   <a href="https://fengfuwan.com/en/products/insitu/">Official Product Page</a> ·
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#why-insitu">Why Insitu</a> ·
   <a href="#core-features">Core Features</a> ·
   <a href="#installation--quick-start">Quick Start</a> ·
@@ -50,6 +51,37 @@ Named after the academic Latin phrase *in situ* ("in its original place"), Insit
 
 ---
 
+## Screenshots
+
+Real captures of **Insitu v0.4.0** across all three unified warm-brown paper themes (**Xuan Paper `#8B4A2B`**, **Parchment `#8B4A2B`**, and **Ink Night `#CF9168`**) running on *3D Gaussian Splatting (SIGGRAPH 2023)*:
+
+<p align="center">
+  <img src="docs/screenshots/dual-pane-paper.webp" width="100%" alt="Insitu Xuan Paper theme dual-pane in-situ PDF translation on 3D Gaussian Splatting page 1" />
+  <br />
+  <em>Xuan Paper theme (#8B4A2B): side-by-side dual-pane spread with dark figure captions, two-column prose, and arXiv margin stamp preserved intact</em>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/tables-sampling-sepia.webp" width="100%" alt="Insitu Parchment theme heatmap tables and Fig. 6 labels on 3D Gaussian Splatting page 8" />
+  <br />
+  <em>Parchment theme (#8B4A2B): vector table cell locking and 32-point local background sampling across Table 1 heatmaps, Fig. 6 labels, and Table 2</em>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/workbench-sepia.webp" width="49%" alt="Insitu Parchment theme library shelf and section-by-section guided reading assistant" />
+  <img src="docs/screenshots/dual-pane-ink.webp" width="49%" alt="Insitu Ink Night warm-brown dark theme dual-pane reading" />
+  <br />
+  <em>Left: Library shelf with clickable page/paragraph guided reading citations · Right: Ink Night warm-brown dark theme (#CF9168)</em>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/flashcard-ink.webp" width="76%" alt="Insitu Ink Night theme keyboard flashcard review" />
+  <br />
+  <em>Ink Night persistent flashcard review (Space to flip, 1–4 / ← → four-tier recall grading; export wordbooks to CSV, Markdown, Anki, or Obsidian)</em>
+</p>
+
+---
+
 ## Core Features
 
 ### 1. 20-Format Import & Full-Document Pre-Read
@@ -73,15 +105,15 @@ Named after the academic Latin phrase *in situ* ("in its original place"), Insit
   - Resolution chain: `Local fallback dictionary` → `Wordbook cache` → `Context-aware LLM definition with source sentence`.
   - Looked-up terms archive automatically into the folder-bound wordbook with source paper attribution.
 
-### 4. AI Knowledge Base Assistant & Stateful `doc-tutor`
+### 4. AI Knowledge Base Assistant & Stateful Guided Reading
 - **Three knowledge scopes**: Switch between **Current Document / Selected Folder / Entire Library**, backed by bilingual token + 2-gram retrieval and explicit paragraph/page addressing (`§N` / `p.N`), with clickable source citations.
-- **Dual streaming modes**: Toggle between **Quick Q&A** and structured section-by-section **`doc-tutor` guided coaching** over SSE, with abort and retry support.
-- **Stateful Markdown tutoring progress**: Automatically parses the trailing `progress` block on each tutoring turn and saves covered sections, open questions, next resume point, and dialogue logs into local `.doc-tutor/` Markdown files.
+- **Dual streaming modes**: Toggle between **Quick Q&A** and structured section-by-section **Guided Reading** over SSE, with abort and retry support.
+- **Stateful Markdown progress**: Automatically persists covered sections, open questions, next resume point, and dialogue logs into local Markdown files so you can pick up long papers across sessions.
 
 ### 5. Folder-Bound Wordbooks & Persistent Flashcards
 - **Folder-bound custom wordbooks**: Bind each custom wordbook to one or more shelf folders (moving a document updates its wordbook automatically); supports manual entry, editing, and one-click AI completion for phonetics, meanings, and example sentences.
-- **Multi-facet search & export**: Filter by keyword, folder, source paper, or mastery status, and export cleanly to **CSV** or **Markdown**.
-- **Spaced keyboard flashcard review**: Shuffled review queue that requeues unfamiliar words 3 cards later, persisting mastery state, review count, and last reviewed timestamp locally with full keyboard control.
+- **Multi-facet search & export**: Filter by keyword, folder, source paper, or mastery status, and export cleanly to **CSV**, **Markdown**, **Anki**, or **Obsidian**.
+- **Spaced keyboard flashcard review**: Four-tier recall grading (`1/← Again`, `2 Hard`, `3/→ Good`, `4 Easy`) that persists mastery state, review count, and schedule locally with full keyboard control.
 
 ### 6. Library Shelf & Editorial Reading Themes
 - **Focused shelf management**: Create, rename, and organize folders, search documents, monitor live import/translation progress, and drag-and-drop or multi-select batch move papers.
