@@ -363,11 +363,11 @@
 }
 
 :root[data-platform='win32'] {
-  /* Windows 上避免 ui-serif 落到较窄的 Times New Roman，优先 Georgia 与清晰 CJK 字体 */
+  /* Windows 上避免 ui-serif 落到较窄的 Times New Roman，无思源宋体时优先 ClearType 清晰的微软雅黑而非点阵宋体 SimSun */
   --font-ui: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
-  --font-display: Georgia, 'Source Han Serif SC', 'Noto Serif CJK SC', 'STZhongsong', 'Microsoft YaHei UI', serif;
+  --font-display: Georgia, 'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Microsoft YaHei UI', 'Microsoft YaHei', serif;
   --font-en-serif: Georgia, 'Palatino Linotype', 'Cambria', 'Times New Roman', serif;
-  --font-zh-serif: Georgia, 'Source Han Serif SC', 'Noto Serif CJK SC', 'STZhongsong', 'SimSun', 'NSimSun', serif;
+  --font-zh-serif: Georgia, 'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
 }
 
 :root[data-platform='linux'] {
@@ -411,6 +411,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   transition: background-color 0.24s var(--ease-out), color 0.24s var(--ease-out);
+}
+
+:root[data-platform='win32'] body {
+  /* 保留 Windows DirectWrite ClearType 子像素渲染与网格微调，避免低 DPI 下小字发虚 */
+  -webkit-font-smoothing: auto;
+  text-rendering: auto;
 }
 
 b,

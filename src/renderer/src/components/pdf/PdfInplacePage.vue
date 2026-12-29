@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import type { PdfNormalizedRect, ReaderAnnotation } from '@shared/annotations'
 import type { ParaPair } from '@shared/types'
 import {
+  alignCssPxToPhysical,
   hitTestPdfPair,
   type PdfOverlayItem,
   type PdfPageInfo
@@ -12,6 +13,7 @@ const props = defineProps<{
   info: PdfPageInfo
   totalPages: number
   scale: number
+  displayDpr: number
   mode: 'zh' | 'orig'
   pairs: ParaPair[]
   overlays: PdfOverlayItem[]
@@ -31,6 +33,11 @@ const emit = defineEmits<{
 
 const pageRef = ref<HTMLElement | null>(null)
 const hoveredPairId = ref('')
+let hoverRafId: number | null = null
+let pendingHoverPoint: { clientX: number; clientY: number } | null = null
+
+const pageCssWidth = computed(() => alignCssPxToPhysical(props.info.width * props.scale, props.displayDpr))
+const pageCssHeight = computed(() => alignCssPxToPhysical(props.info.height * props.scale, props.displayDpr))
 
 const ocrPairs = computed(() => props.pairs.filter((item) => item.origin === 'ocr'))
 
@@ -132,22 +139,58 @@ function onHitClick(id: string, ev: MouseEvent): void {
   emit('pair-select', id)
 }
 
-function hitTestFromMouseEvent(ev: MouseEvent): ParaPair | null {
-  const pageEl = ev.currentTarget as HTMLElement | null
-  if (!pageEl) return null
+function hitTestAtClientPoint(pageEl: HTMLElement | null, clientX: number, clientY: number): ParaPair | null {
+  if (!pageEl || props.info.width <= 0 || props.info.height <= 0) return null
   const rect = pageEl.getBoundingClientRect()
+  const effectiveScale = rect.width > 0 ? rect.width / props.info.width : props.scale
   return hitTestPdfPair(
     props.pairs,
     props.info.height,
-    props.scale,
-    ev.clientX - rect.left,
-    ev.clientY - rect.top
+    effectiveScale,
+    clientX - rect.left,
+    clientY - rect.top
   )
 }
 
+function pairPercentStyle(pair: ParaPair): Record<string, string> {
+  const b = pair.bbox!
+  const w = Math.max(1, props.info.width)
+  const h = Math.max(1, props.info.height)
+  return {
+    left: `${(b.x / w) * 100}%`,
+    top: `${((h - (b.y + b.height)) / h) * 100}%`,
+    width: `${(b.width / w) * 100}%`,
+    height: `${(b.height / h) * 100}%`
+  }
+}
+
+function ocrSelectStyle(pair: ParaPair): Record<string, string> {
+  const base = pairPercentStyle(pair)
+  const fontPt = Math.max(5, (pair.fontSize ?? 11) * 0.85)
+  base.fontSize = `max(8px, calc(var(--scale-factor) * ${fontPt}px))`
+  return base
+}
+
 function onOrigPageMove(ev: MouseEvent): void {
-  if (props.mode !== 'orig') return
-  hoveredPairId.value = hitTestFromMouseEvent(ev)?.id ?? ''
+  if (props.mode !== 'orig' || ev.buttons !== 0) return
+  pendingHoverPoint = { clientX: ev.clientX, clientY: ev.clientY }
+  if (hoverRafId !== null) return
+  hoverRafId = requestAnimationFrame(() => {
+    hoverRafId = null
+    const pt = pendingHoverPoint
+    pendingHoverPoint = null
+    if (!pt || props.mode !== 'orig') return
+    hoveredPairId.value = hitTestAtClientPoint(pageRef.value, pt.clientX, pt.clientY)?.id ?? ''
+  })
+}
+
+function onOrigPageLeave(): void {
+  pendingHoverPoint = null
+  if (hoverRafId !== null) {
+    cancelAnimationFrame(hoverRafId)
+    hoverRafId = null
+  }
+  hoveredPairId.value = ''
 }
 
 function onOrigPageClick(ev: MouseEvent): void {
@@ -158,9 +201,16 @@ function onOrigPageClick(ev: MouseEvent): void {
     if (!hit.fallbackBox || props.mode !== 'orig') return
   }
   if (props.mode !== 'orig') return
-  const matched = hitTestFromMouseEvent(ev)
+  const matched = hitTestAtClientPoint(ev.currentTarget as HTMLElement | null, ev.clientX, ev.clientY)
   if (matched) emit('pair-select', matched.id)
 }
+
+onBeforeUnmount(() => {
+  if (hoverRafId !== null) {
+    cancelAnimationFrame(hoverRafId)
+    hoverRafId = null
+  }
+})
 </script>
 
 <template>
@@ -171,33 +221,25 @@ function onOrigPageClick(ev: MouseEvent): void {
     :data-page-height="info.height"
     :data-pdf-mode="mode"
     :style="{
-      width: info.width * scale + 'px',
-      height: info.height * scale + 'px',
+      width: pageCssWidth + 'px',
+      height: pageCssHeight + 'px',
       '--scale-factor': String(scale)
     }"
     @mousemove="onOrigPageMove"
-    @mouseleave="hoveredPairId = ''"
+    @mouseleave="onOrigPageLeave"
     @click="onOrigPageClick"
   >
     <div class="pdf-surface">
-      <canvas
-        :ref="(el) => onCanvasRef(info.page, el)"
-        :style="{ width: info.width * scale + 'px', height: info.height * scale + 'px' }"
-      />
+      <canvas :ref="(el) => onCanvasRef(info.page, el)" />
 
-      <!-- 两种 PDF 视图都保留同坐标命中层：canvas 负责完整页面，命中层负责联动高亮。 -->
-      <div class="pair-hit-layer" v-memo="[pairs, scale, mode, activePairId, hoveredPairId]">
+      <!-- 两种 PDF 视图都保留同坐标命中层：canvas 负责完整页面，命中层以百分比定位免受缩放重绘影响。 -->
+      <div class="pair-hit-layer" v-memo="[pairs, info.width, info.height, mode, activePairId, hoveredPairId]">
         <div
           v-for="p in pairs"
           :key="p.id"
           class="pair-hit"
           :class="{ selected: p.id === activePairId, hovered: mode === 'orig' && p.id === hoveredPairId, passive: mode === 'orig' }"
-          :style="{
-            left: p.bbox!.x * scale + 'px',
-            top: (info.height - (p.bbox!.y + p.bbox!.height)) * scale + 'px',
-            width: p.bbox!.width * scale + 'px',
-            height: p.bbox!.height * scale + 'px'
-          }"
+          :style="pairPercentStyle(p)"
           @click.stop="onHitClick(p.id, $event)"
         />
       </div>
@@ -210,23 +252,21 @@ function onOrigPageClick(ev: MouseEvent): void {
       />
 
       <!-- 扫描页 / 图内 OCR 文本透明选择层，确保无文本层 PDF 也可直接划词 -->
-      <template v-if="mode === 'orig'">
+      <div
+        v-if="mode === 'orig' && ocrPairs.length > 0"
+        class="ocr-layer"
+        v-memo="[ocrPairs, info.width, info.height]"
+      >
         <div
           v-for="p in ocrPairs"
           :key="'ocr-' + p.id"
           class="ocr-select-box"
           :data-pair-id="p.id"
-          :style="{
-            left: p.bbox!.x * scale + 'px',
-            top: (info.height - (p.bbox!.y + p.bbox!.height)) * scale + 'px',
-            width: p.bbox!.width * scale + 'px',
-            height: p.bbox!.height * scale + 'px',
-            fontSize: Math.max(8, (p.fontSize ?? 11) * scale * 0.85) + 'px'
-          }"
+          :style="ocrSelectStyle(p)"
         >
           {{ p.en }}
         </div>
-      </template>
+      </div>
 
       <template v-if="mode === 'zh'">
         <div class="zh-overlay-layer" v-memo="[overlays, activePairId]">
@@ -310,6 +350,8 @@ function onOrigPageClick(ev: MouseEvent): void {
 
 .pdf-page canvas {
   display: block;
+  width: 100%;
+  height: 100%;
   border-radius: 3px;
 }
 
@@ -348,6 +390,7 @@ function onOrigPageClick(ev: MouseEvent): void {
 .ocr-select-box {
   position: absolute;
   z-index: 3;
+  pointer-events: auto;
   color: transparent;
   line-height: 1.15;
   overflow: hidden;
@@ -481,6 +524,7 @@ function onOrigPageClick(ev: MouseEvent): void {
 }
 
 .pair-hit-layer,
+.ocr-layer,
 .zh-overlay-layer {
   position: absolute;
   inset: 0;
@@ -489,6 +533,7 @@ function onOrigPageClick(ev: MouseEvent): void {
 
 .pair-hit-layer { z-index: 1; }
 .zh-overlay-layer { z-index: 2; }
+.ocr-layer { z-index: 3; }
 
 .pair-hit {
   position: absolute;

@@ -35,6 +35,9 @@ export interface DualSyncScrollController {
 
 const PROGRESS_THROTTLE_MS = 120
 const SCROLL_WRITE_EPSILON = 0.5
+const SCROLL_SETTLE_MS = 90
+const FAST_SCROLL_VELOCITY_PX_S = 2400
+const FAST_SCROLL_STREAK = 2
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '])
 
 function collectPaneAnchors(pane: HTMLElement): {
@@ -87,9 +90,15 @@ export function createDualSyncScroll(opts: DualSyncScrollOptions): DualSyncScrol
 
   let layoutDirty = true
   let measureRafId: number | null = null
+  let reconcileRafId: number | null = null
+  let settleTimer: ReturnType<typeof setTimeout> | null = null
+  let activeDriver: PaneSide | null = null
   let activeIdx = -1
   let lastProgressAt = -Infinity
   let progressTimer: ReturnType<typeof setTimeout> | null = null
+  let lastScrollSampleAt = -Infinity
+  let lastScrollSampleTop = 0
+  let fastScrollHits = 0
   let destroyed = false
 
   function applyActiveHighlight(nextIdx: number): void {
@@ -104,6 +113,66 @@ export function createDualSyncScroll(opts: DualSyncScrollOptions): DualSyncScrol
       rightElByIdx.get(activeIdx)?.setAttribute('data-active', 'true')
     }
     onActiveChange?.(activeIdx)
+  }
+
+  function clearReconcileTimers(): void {
+    if (reconcileRafId !== null) {
+      cancelAnimationFrame(reconcileRafId)
+      reconcileRafId = null
+    }
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
+  }
+
+  function writeSyncedTop(dst: HTMLElement, dstSide: PaneSide, targetTop: number): void {
+    const prevDstTop = dst.scrollTop
+    if (Math.abs(prevDstTop - targetTop) < SCROLL_WRITE_EPSILON) return
+    arbiter.recordProgrammaticScroll(dstSide, targetTop, undefined, prevDstTop)
+    dst.scrollTop = targetTop
+    const actualTop = dst.scrollTop
+    if (Math.abs(actualTop - targetTop) >= SCROLL_WRITE_EPSILON) {
+      arbiter.recordProgrammaticScroll(dstSide, actualTop, undefined, prevDstTop)
+    }
+  }
+
+  function reconcileFromDriver(flushPendingActive = false): void {
+    if (destroyed) return
+    const side = activeDriver
+    if (!side) return
+    const syncEnabled = isSyncEnabled ? isSyncEnabled() : true
+    if (!syncEnabled && side === 'right') return
+    if (syncEnabled) {
+      const src = side === 'left' ? leftPane : rightPane
+      const dst = side === 'left' ? rightPane : leftPane
+      const dstSide: PaneSide = side === 'left' ? 'right' : 'left'
+      ensureMeasured()
+      const targetTop = mapScrollPosition(controlPoints, side, src.scrollTop)
+      writeSyncedTop(dst, dstSide, targetTop)
+    }
+    if (flushPendingActive) {
+      fastScrollHits = 0
+      const src = side === 'left' ? leftPane : rightPane
+      const anchors = side === 'left' ? leftAnchors : rightAnchors
+      const clientH = side === 'left' ? leftClientH : rightClientH
+      const nextIdx = findAnchorIndex(anchors, src.scrollTop + clientH * 0.5)
+      if (nextIdx >= 0) applyActiveHighlight(nextIdx)
+    }
+  }
+
+  function scheduleReconcile(): void {
+    if (reconcileRafId === null) {
+      reconcileRafId = requestAnimationFrame(() => {
+        reconcileRafId = null
+        reconcileFromDriver(false)
+      })
+    }
+    if (settleTimer !== null) clearTimeout(settleTimer)
+    settleTimer = setTimeout(() => {
+      settleTimer = null
+      reconcileFromDriver(true)
+    }, SCROLL_SETTLE_MS)
   }
 
   function measureNow(): void {
@@ -206,21 +275,33 @@ export function createDualSyncScroll(opts: DualSyncScrollOptions): DualSyncScrol
 
     if (!arbiter.shouldSyncFrom(side, srcTop)) return
 
+    activeDriver = side
     ensureMeasured()
 
     if (syncEnabled) {
       const targetTop = mapScrollPosition(controlPoints, side, srcTop)
-      if (Math.abs(dst.scrollTop - targetTop) >= SCROLL_WRITE_EPSILON) {
-        arbiter.recordProgrammaticScroll(dstSide, targetTop)
-        dst.scrollTop = targetTop
-      }
+      writeSyncedTop(dst, dstSide, targetTop)
     }
 
-    const anchors = side === 'left' ? leftAnchors : rightAnchors
-    const clientH = side === 'left' ? leftClientH : rightClientH
-    const nextIdx = findAnchorIndex(anchors, srcTop + clientH * 0.5)
-    if (nextIdx >= 0) applyActiveHighlight(nextIdx)
+    const now = performance.now()
+    const dt = now - lastScrollSampleAt
+    const dy = Math.abs(srcTop - lastScrollSampleTop)
+    if (dt > 0 && dt < 64 && (dy / dt) * 1000 >= FAST_SCROLL_VELOCITY_PX_S) {
+      fastScrollHits++
+    } else if (dt >= 80 || dt <= 0) {
+      fastScrollHits = 0
+    }
+    lastScrollSampleAt = now
+    lastScrollSampleTop = srcTop
 
+    if (fastScrollHits < FAST_SCROLL_STREAK) {
+      const anchors = side === 'left' ? leftAnchors : rightAnchors
+      const clientH = side === 'left' ? leftClientH : rightClientH
+      const nextIdx = findAnchorIndex(anchors, srcTop + clientH * 0.5)
+      if (nextIdx >= 0) applyActiveHighlight(nextIdx)
+    }
+
+    scheduleReconcile()
     scheduleProgress()
   }
 
@@ -234,6 +315,9 @@ export function createDualSyncScroll(opts: DualSyncScrollOptions): DualSyncScrol
     const leftTop = Math.max(0, Math.min(leftMax, anchor.top + ratio * anchor.height - leftClientH * 0.5))
     const rightTop = mapScrollPosition(controlPoints, 'left', leftTop)
 
+    clearReconcileTimers()
+    activeDriver = null
+    fastScrollHits = 0
     arbiter.suppressAll(200)
     leftPane.scrollTop = leftTop
     rightPane.scrollTop = rightTop
@@ -242,6 +326,8 @@ export function createDualSyncScroll(opts: DualSyncScrollOptions): DualSyncScrol
   }
 
   function suppressSync(durationMs = 240): void {
+    clearReconcileTimers()
+    activeDriver = null
     arbiter.suppressAll(durationMs)
   }
 
@@ -250,29 +336,59 @@ export function createDualSyncScroll(opts: DualSyncScrollOptions): DualSyncScrol
     return (side === 'left' ? leftAnchorByIdx : rightAnchorByIdx).get(idx) ?? null
   }
 
-  const onLeftIntent = (): void => arbiter.markUserIntent('left')
-  const onRightIntent = (): void => arbiter.markUserIntent('right')
+  const onLeftIntent = (): void => {
+    if (activeDriver === 'right') {
+      clearReconcileTimers()
+      activeDriver = null
+    }
+    arbiter.markUserIntent('left')
+  }
+  const onRightIntent = (): void => {
+    if (activeDriver === 'left') {
+      clearReconcileTimers()
+      activeDriver = null
+    }
+    arbiter.markUserIntent('right')
+  }
+  const onLeftWheel = (e: WheelEvent): void => {
+    if (e.ctrlKey || e.metaKey) return
+    onLeftIntent()
+  }
+  const onRightWheel = (e: WheelEvent): void => {
+    if (e.ctrlKey || e.metaKey) return
+    onRightIntent()
+  }
   const onLeftKeyDown = (e: KeyboardEvent): void => {
-    if (SCROLL_KEYS.has(e.key)) arbiter.markUserIntent('left')
+    if (SCROLL_KEYS.has(e.key)) onLeftIntent()
   }
   const onRightKeyDown = (e: KeyboardEvent): void => {
-    if (SCROLL_KEYS.has(e.key)) arbiter.markUserIntent('right')
+    if (SCROLL_KEYS.has(e.key)) onRightIntent()
   }
   const onLeftScroll = (): void => handleScroll('left')
   const onRightScroll = (): void => handleScroll('right')
+  const onLeftScrollEnd = (): void => {
+    if (activeDriver === 'left') reconcileFromDriver(true)
+  }
+  const onRightScrollEnd = (): void => {
+    if (activeDriver === 'right') reconcileFromDriver(true)
+  }
 
   const passive: AddEventListenerOptions = { passive: true }
-  leftPane.addEventListener('wheel', onLeftIntent, passive)
+  leftPane.addEventListener('wheel', onLeftWheel, passive)
+  leftPane.addEventListener('mousedown', onLeftIntent, passive)
   leftPane.addEventListener('pointerdown', onLeftIntent, passive)
   leftPane.addEventListener('touchstart', onLeftIntent, passive)
   leftPane.addEventListener('keydown', onLeftKeyDown, passive)
   leftPane.addEventListener('scroll', onLeftScroll, passive)
+  leftPane.addEventListener('scrollend', onLeftScrollEnd, passive)
 
-  rightPane.addEventListener('wheel', onRightIntent, passive)
+  rightPane.addEventListener('wheel', onRightWheel, passive)
+  rightPane.addEventListener('mousedown', onRightIntent, passive)
   rightPane.addEventListener('pointerdown', onRightIntent, passive)
   rightPane.addEventListener('touchstart', onRightIntent, passive)
   rightPane.addEventListener('keydown', onRightKeyDown, passive)
   rightPane.addEventListener('scroll', onRightScroll, passive)
+  rightPane.addEventListener('scrollend', onRightScrollEnd, passive)
 
   // 监听滚动容器与内容包裹层尺寸变化，自动重建几何缓存
   const resizeObs = new ResizeObserver(() => {
@@ -291,23 +407,28 @@ export function createDualSyncScroll(opts: DualSyncScrollOptions): DualSyncScrol
       cancelAnimationFrame(measureRafId)
       measureRafId = null
     }
+    clearReconcileTimers()
     if (progressTimer !== null) {
       clearTimeout(progressTimer)
       progressTimer = null
     }
     resizeObs.disconnect()
 
-    leftPane.removeEventListener('wheel', onLeftIntent)
+    leftPane.removeEventListener('wheel', onLeftWheel)
+    leftPane.removeEventListener('mousedown', onLeftIntent)
     leftPane.removeEventListener('pointerdown', onLeftIntent)
     leftPane.removeEventListener('touchstart', onLeftIntent)
     leftPane.removeEventListener('keydown', onLeftKeyDown)
     leftPane.removeEventListener('scroll', onLeftScroll)
+    leftPane.removeEventListener('scrollend', onLeftScrollEnd)
 
-    rightPane.removeEventListener('wheel', onRightIntent)
+    rightPane.removeEventListener('wheel', onRightWheel)
+    rightPane.removeEventListener('mousedown', onRightIntent)
     rightPane.removeEventListener('pointerdown', onRightIntent)
     rightPane.removeEventListener('touchstart', onRightIntent)
     rightPane.removeEventListener('keydown', onRightKeyDown)
     rightPane.removeEventListener('scroll', onRightScroll)
+    rightPane.removeEventListener('scrollend', onRightScrollEnd)
 
     if (activeIdx >= 0) {
       leftElByIdx.get(activeIdx)?.removeAttribute('data-active')

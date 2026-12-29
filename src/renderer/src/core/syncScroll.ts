@@ -32,19 +32,24 @@ export interface SyncArbiterOptions {
 }
 
 export interface SyncArbiter {
-  /** 记录用户在某侧触发的明确滚动手势（wheel / pointerdown / touchstart / 滚动键） */
+  /** 记录用户在某侧触发的明确滚动手势（wheel / mousedown / pointerdown / touchstart / 滚动键） */
   markUserIntent: (side: PaneSide, now?: number) => void
-  /** 记录即将通过程序写入某侧 scrollTop 的目标值，用于拦截下一帧到达的回声 scroll */
-  recordProgrammaticScroll: (side: PaneSide, targetScrollTop: number, now?: number) => void
-  /** 短时间抑制双侧互推（用于打开文档恢复位置、点击段落联动跳转等场景） */
+  /** 记录即将通过程序写入某侧 scrollTop 的目标值，用于拦截跨帧或中间态回声 scroll */
+  recordProgrammaticScroll: (
+    side: PaneSide,
+    targetScrollTop: number,
+    now?: number,
+    previousScrollTop?: number
+  ) => void
+  /** 短时间抑制双侧互推（用于打开文档恢复位置、缩放布局切换、点击段落联动跳转等场景） */
   suppressAll: (durationMs: number, now?: number) => void
   /** 判断本次 scroll 事件是否应由 side 侧驱动另一侧 */
   shouldSyncFrom: (side: PaneSide, currentScrollTop: number, now?: number) => boolean
 }
 
-const DEFAULT_ECHO_WINDOW_MS = 180
-const DEFAULT_ECHO_TOLERANCE_PX = 2.5
-const DEFAULT_DRIVER_LOCK_MS = 140
+const DEFAULT_ECHO_WINDOW_MS = 360
+const DEFAULT_ECHO_TOLERANCE_PX = 3
+const DEFAULT_DRIVER_LOCK_MS = 260
 const MONOTONIC_EPS = 0.01
 
 function clamp(v: number, min: number, max: number): number {
@@ -225,7 +230,10 @@ export function createSyncArbiter(options: SyncArbiterOptions = {}): SyncArbiter
   let driver: PaneSide | null = null
   let lastDriverActivityAt = -Infinity
   let suppressUntil = -Infinity
-  const pendingProgrammatic: Record<PaneSide, { target: number; expiresAt: number } | null> = {
+  const pendingProgrammatic: Record<
+    PaneSide,
+    { min: number; max: number; expiresAt: number } | null
+  > = {
     left: null,
     right: null
   }
@@ -237,10 +245,27 @@ export function createSyncArbiter(options: SyncArbiterOptions = {}): SyncArbiter
     pendingProgrammatic[side] = null
   }
 
-  function recordProgrammaticScroll(side: PaneSide, targetScrollTop: number, now?: number): void {
+  function recordProgrammaticScroll(
+    side: PaneSide,
+    targetScrollTop: number,
+    now?: number,
+    previousScrollTop?: number
+  ): void {
     const t = nowMs(now)
+    const prev = pendingProgrammatic[side]
+    let lo = targetScrollTop
+    let hi = targetScrollTop
+    if (typeof previousScrollTop === 'number' && Number.isFinite(previousScrollTop)) {
+      if (previousScrollTop < lo) lo = previousScrollTop
+      if (previousScrollTop > hi) hi = previousScrollTop
+    }
+    if (prev && t <= prev.expiresAt) {
+      lo = Math.min(lo, prev.min)
+      hi = Math.max(hi, prev.max)
+    }
     pendingProgrammatic[side] = {
-      target: targetScrollTop,
+      min: lo,
+      max: hi,
       expiresAt: t + echoWindowMs
     }
   }
@@ -261,7 +286,10 @@ export function createSyncArbiter(options: SyncArbiterOptions = {}): SyncArbiter
 
     if (pending) {
       if (t <= pending.expiresAt) {
-        if (Math.abs(currentScrollTop - pending.target) <= echoTolerancePx) {
+        if (
+          currentScrollTop >= pending.min - echoTolerancePx &&
+          currentScrollTop <= pending.max + echoTolerancePx
+        ) {
           return false
         }
         if (otherActive) {

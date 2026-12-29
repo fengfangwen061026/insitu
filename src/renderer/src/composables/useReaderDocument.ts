@@ -58,6 +58,7 @@ export function useReaderDocument(options: UseReaderDocumentOptions) {
   const pairs = ref<ParaPair[]>([])
   const profile = ref<DocProfile | null>(null)
   const activeIdx = ref(-1)
+  const initialPdfPage = ref(1)
   const currentPdfPage = ref(1)
   const totalPdfPages = ref(0)
   const pct = ref(0)
@@ -70,7 +71,8 @@ export function useReaderDocument(options: UseReaderDocumentOptions) {
   let dualSync: DualSyncScrollController | null = null
   let unsubscribeLiveProgress: (() => void) | null = null
   let saveTimer: ReturnType<typeof setTimeout> | null = null
-  let pendingProgress: ReadingProgressPayload | null = null
+  let pendingPdfMeta: Omit<ReadingProgressPayload, 'readMask'> | null = null
+  let textProgressDirty = false
   let unmounted = false
 
   watch(
@@ -88,6 +90,7 @@ export function useReaderDocument(options: UseReaderDocumentOptions) {
 
   watch(viewMode, (mode) => {
     if (isPdf.value) {
+      initialPdfPage.value = currentPdfPage.value
       prefs.lastPdfViewMode = mode
     }
   })
@@ -134,28 +137,41 @@ export function useReaderDocument(options: UseReaderDocumentOptions) {
     })
   }
 
+  function resolvePendingProgressPayload(): ReadingProgressPayload | null {
+    if (textProgressDirty && !isPdf.value) {
+      return buildTextProgressPayload()
+    }
+    if (pendingPdfMeta) {
+      return {
+        ...pendingPdfMeta,
+        readMask: [...readSet].sort((a, b) => a - b)
+      }
+    }
+    return null
+  }
+
   function flushProgressSave(): void {
-    const hasPending = saveTimer !== null || pendingProgress !== null
+    const hasPending = saveTimer !== null || textProgressDirty || pendingPdfMeta !== null
     if (saveTimer) {
       clearTimeout(saveTimer)
       saveTimer = null
     }
     if (!hasPending) return
-    const liveTextPayload = !isPdf.value ? buildTextProgressPayload() : null
-    const payload = liveTextPayload ?? pendingProgress
-    pendingProgress = null
+    const payload = resolvePendingProgressPayload()
+    textProgressDirty = false
+    pendingPdfMeta = null
     if (payload) {
       commitProgressSave(payload)
     }
   }
 
   function scheduleTextProgressSave(): void {
-    pendingProgress = buildTextProgressPayload() ?? pendingProgress
+    textProgressDirty = true
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       saveTimer = null
-      const payload = buildTextProgressPayload() ?? pendingProgress
-      pendingProgress = null
+      const payload = resolvePendingProgressPayload()
+      textProgressDirty = false
       if (payload) {
         commitProgressSave(payload)
       }
@@ -206,21 +222,20 @@ export function useReaderDocument(options: UseReaderDocumentOptions) {
     pct.value = snapshot.pct
     activeIdx.value = snapshot.lastParaIdx
 
-    if (!changed && pendingProgress === null) return
-    pendingProgress = {
+    if (!changed && pendingPdfMeta === null) return
+    pendingPdfMeta = {
       id: doc.value.id,
       pct: snapshot.pct,
       lastParaIdx: snapshot.lastParaIdx,
       lastParaId: snapshot.lastParaId,
       offsetRatio: 0,
-      readMask: [...readSet].sort((a, b) => a - b),
       lastPdfPage: snapshot.lastPdfPage
     }
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       saveTimer = null
-      const payload = pendingProgress
-      pendingProgress = null
+      const payload = resolvePendingProgressPayload()
+      pendingPdfMeta = null
       if (payload) {
         commitProgressSave(payload)
       }
@@ -428,6 +443,7 @@ export function useReaderDocument(options: UseReaderDocumentOptions) {
       }
       const resumePage = resolveResumePdfPage(data, inferredPages)
       totalPdfPages.value = inferredPages
+      initialPdfPage.value = resumePage
       currentPdfPage.value = resumePage
       if (resumePage > 1) {
         toast(
@@ -476,6 +492,7 @@ export function useReaderDocument(options: UseReaderDocumentOptions) {
     isSampleDoc,
     canInplace,
     pdfLoadError,
+    initialPdfPage,
     currentPdfPage,
     totalPdfPages,
     pct,

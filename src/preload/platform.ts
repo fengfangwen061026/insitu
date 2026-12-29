@@ -9,6 +9,9 @@ import {
 
 const platformInfo: PlatformInfo = createPlatformInfo(process.platform, process.arch)
 
+const clampWindowZoomLevel = (level: number): number =>
+  Number.isFinite(level) ? Math.max(-3, Math.min(3, level)) : 0
+
 /** 平台信息、原生窗口主题同步、剪贴板与窗口缩放 preload 通道 */
 export const platformApi = {
   platform: platformInfo,
@@ -22,13 +25,16 @@ export const platformApi = {
     ipcRenderer.on('window:zoom', handler)
     return () => ipcRenderer.off('window:zoom', handler)
   },
+  getWindowZoomLevel: (): number => webFrame.getZoomLevel(),
+  setWindowZoomLevel: (level: number): void => {
+    webFrame.setZoomLevel(clampWindowZoomLevel(level))
+  },
   applyWindowZoom: (action: WindowZoomAction): void => {
     if (action === 'reset') {
       webFrame.setZoomLevel(0)
       return
     }
-    const cur = webFrame.getZoomLevel()
-    const next = action === 'in' ? Math.min(3, cur + 0.5) : Math.max(-3, cur - 0.5)
+    const next = clampWindowZoomLevel(webFrame.getZoomLevel() + (action === 'in' ? 0.5 : -0.5))
     webFrame.setZoomLevel(next)
   }
 }

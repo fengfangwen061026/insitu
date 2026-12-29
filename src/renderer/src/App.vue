@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { resolveViewTransitionName } from '@renderer/core/motion'
+import { createReaderWindowZoomGuard } from '@renderer/core/readerZoom'
 import { dispatchReaderZoomCommand } from '@renderer/composables/useReaderZoom'
 import { useSlidingIndicator } from '@renderer/composables/useSlidingIndicator'
 import { initAssistant, initImportProgressListener, loadAll, refreshLlmReady, store, ui } from '@renderer/stores/app'
@@ -21,10 +22,27 @@ import SettingsView from '@renderer/views/SettingsView.vue'
 
 let unsubscribeZoomCommand: (() => void) | null = null
 
+const windowZoomGuard = createReaderWindowZoomGuard({
+  getZoomLevel: () => window.electronAPI.getWindowZoomLevel(),
+  setZoomLevel: (level) => window.electronAPI.setWindowZoomLevel(level),
+  applyWindowZoom: (action) => window.electronAPI.applyWindowZoom(action)
+})
+
+watch(
+  () => ui.activeView,
+  (view) => {
+    windowZoomGuard.syncView(view === 'reader')
+  },
+  { immediate: true, flush: 'sync' }
+)
+
 onMounted(async () => {
   unsubscribeZoomCommand = window.electronAPI.onZoomCommand((action) => {
-    if (ui.activeView === 'reader' && dispatchReaderZoomCommand(action)) return
-    window.electronAPI.applyWindowZoom(action)
+    windowZoomGuard.handleZoomCommand(
+      ui.activeView === 'reader',
+      action,
+      dispatchReaderZoomCommand
+    )
   })
   initImportProgressListener()
   const startupTasks: Array<{ name: string; run: Promise<unknown> }> = [

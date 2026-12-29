@@ -38,7 +38,8 @@ import {
   parseCsvToHtml,
   parseMarkdownToHtml,
   parsePlainTextToHtml,
-  sanitizeHtmlForPdf
+  sanitizeHtmlForPdf,
+  wrapPrintHtml
 } from '../../src/main/parsers/rich/index.ts'
 import { convertDocumentForImport } from '../../src/main/services/converter.ts'
 import { deleteDoc, getConvertedPdfPath, getDoc, saveDoc } from '../../src/main/storage/docstore.ts'
@@ -947,6 +948,15 @@ ${'This is a very long paragraph about the Calvin cycle. '.repeat(40)}
   assert(parsedPlain.paragraphs.some((p) => p.startsWith('## Light Reactions')), 'parseDocument preserves subheadings')
   assert(parsedPlain.paragraphs.every((p) => p.length <= 950), 'parseDocument caps long paragraph length <= 950 chars')
   assert(parsedPlain.paragraphs.some((p) => p.includes('Short one.')), 'parseDocument merges short paragraph into neighbor')
+
+  // 16. 打印转 PDF 模板字体栈覆盖 Windows 中文默认回落（Microsoft YaHei UI / Microsoft YaHei）
+  for (const mode of ['document', 'slides', 'spreadsheet'] as const) {
+    const html = wrapPrintHtml('<p>中文排版测试</p>', { mode })
+    assert(
+      html.includes("'Microsoft YaHei UI'") && html.includes("'Microsoft YaHei'"),
+      `wrapPrintHtml(${mode}) includes Windows Microsoft YaHei CJK fallback`
+    )
+  }
 
   rmSync(testRoot, { recursive: true, force: true })
   console.log('\nALL FORMAT CONVERSION SMOKE TESTS PASSED')

@@ -43,6 +43,12 @@ function createWindow(): void {
   }
 
   win.on('ready-to-show', () => win.show())
+  win.webContents.on('did-finish-load', () => {
+    if (win.isDestroyed()) return
+    // 清理 Chromium 按来源持久化的旧页面缩放，并禁用触控板视觉视口位图缩放以防整窗发糊
+    win.webContents.setZoomLevel(0)
+    void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined)
+  })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isSafeExternalUrl(url)) {
       void shell.openExternal(url)

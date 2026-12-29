@@ -277,7 +277,7 @@ try {
   let githubMode: 'up-to-date' | 'fail' | 'newer' = 'up-to-date'
   let mirrorMode: 'ok' | 'http-error' = 'ok'
   let fallbackMirrorMode: 'ok' | 'http-error' = 'ok'
-  let silentMirrorMode: 'ok' | 'http-error' = 'ok'
+  let silentMirrorMode: 'ok' | 'http-error' | 'stale' | 'intermediate' = 'ok'
   let mirrorDownloadMode: 'ok' | 'missing-checksum' | 'checksum-redirect' | 'asset-redirect' | 'asset-http-error' = 'ok'
   let tamperDownload = false
   let stallSilentDownload = false
@@ -288,13 +288,16 @@ try {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     requests.push(url)
 
-    const makeManifestResponse = (mode: 'ok' | 'http-error') => {
+    const makeManifestResponse = (mode: 'ok' | 'http-error' | 'stale' | 'intermediate') => {
       if (mode === 'http-error') return new Response(null, { status: 503 })
+      const ver = mode === 'stale' ? '0.0.1' : mode === 'intermediate' ? '9.9.0' : '9.10.0'
+      const tag = `v${ver}`
+      const name = currentAssetName.replace('9.9.9', ver)
       return Response.json({
-        version: '9.10.0',
-        tagName: 'v9.10.0',
+        version: ver,
+        tagName: tag,
         htmlUrl: websiteUrl,
-        assets: [{ name: websiteAssetName, path: `v9.10.0/${websiteAssetName}`, size: payloadBytes.byteLength }]
+        assets: [{ name, path: `${tag}/${name}`, size: payloadBytes.byteLength }]
       })
     }
 
@@ -552,6 +555,22 @@ try {
       requests.slice(-2).join(',') === `${mirrorChecksumUrl},${mirrorAssetUrl}`,
     'manual download preempts in-flight silent download and switches to primary website CDN'
   )
+
+  // 4) 后台静默源短暂落后于主源时（含等于当前版本或中间旧版本），后台定时检查不得覆盖或删掉已下载就绪的新版本
+  for (const laggingMode of ['stale', 'intermediate'] as const) {
+    silentMirrorMode = laggingMode
+    requests.length = 0
+    const preserved = await checkForUpdates(false)
+    assert(
+      preserved.status === 'downloaded' &&
+        preserved.release?.tagName === 'v9.10.0' &&
+        preserved.downloadedPath === preempted.downloadedPath &&
+        existsSync(preempted.downloadedPath) &&
+        requests.join(',') === silentManifestUrl,
+      `background check against lagging silent mirror (${laggingMode}) preserves already-downloaded newer release`
+    )
+  }
+  silentMirrorMode = 'ok'
 } finally {
   globalThis.fetch = prevFetch
   if (prevChannelEnv === undefined) delete process.env.READER_UPDATE_CHANNEL

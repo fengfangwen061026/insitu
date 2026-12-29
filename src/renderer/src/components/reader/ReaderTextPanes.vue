@@ -36,7 +36,7 @@ const emit = defineEmits<{
   zhClick: [event: MouseEvent]
   retranslate: [index: number]
   paneInteract: [side: ZoomPaneSide]
-  paneWheelZoom: [payload: { side: ZoomPaneSide; deltaY: number }]
+  paneWheelZoom: [payload: { side: ZoomPaneSide; deltaY: number; deltaMode: number }]
   paneZoomIn: [side: ZoomPaneSide]
   paneZoomOut: [side: ZoomPaneSide]
   paneZoomReset: [side: ZoomPaneSide]
@@ -103,14 +103,20 @@ function onMarkClick(annotation: ReaderAnnotation, event: MouseEvent): void {
   emit('annotationClick', { annotation, rect })
 }
 
+const TEXT_ZOOM_THROTTLE_MS = 64
+const TEXT_ZOOM_MEASURE_DEBOUNCE_MS = 160
+
+const appliedLeftZoom = ref(props.leftZoom)
+const appliedRightZoom = ref(props.rightZoom)
+
 const leftPaneStyle = computed(() => ({
-  '--pane-zoom': String(props.leftZoom),
-  '--pane-measure-zoom': String(Math.max(1, props.leftZoom))
+  '--pane-zoom': String(appliedLeftZoom.value),
+  '--pane-measure-zoom': String(Math.max(1, appliedLeftZoom.value))
 }))
 
 const rightPaneStyle = computed(() => ({
-  '--pane-zoom': String(props.rightZoom),
-  '--pane-measure-zoom': String(Math.max(1, props.rightZoom))
+  '--pane-zoom': String(appliedRightZoom.value),
+  '--pane-measure-zoom': String(Math.max(1, appliedRightZoom.value))
 }))
 
 interface TextScrollAnchor {
@@ -121,14 +127,18 @@ interface TextScrollAnchor {
 function captureParaAnchor(pane: HTMLElement | null): TextScrollAnchor | null {
   if (!pane) return null
   const nodes = pane.querySelectorAll<HTMLElement>('.para')
-  if (nodes.length === 0) return null
+  const count = nodes.length
+  if (count === 0) return null
   const midY = pane.scrollTop + pane.clientHeight * 0.5
-  let chosen = nodes[0]
-  for (let i = 0; i < nodes.length; i++) {
-    const el = nodes[i]
-    chosen = el
-    if (el.offsetTop + el.offsetHeight > midY) break
+  let lo = 0
+  let hi = count - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    const el = nodes[mid]
+    if (el.offsetTop + el.offsetHeight <= midY) lo = mid + 1
+    else hi = mid
   }
+  const chosen = nodes[lo]
   const idx = Number(chosen.dataset.p)
   if (!Number.isInteger(idx)) return null
   const ratio = chosen.offsetHeight > 0
@@ -146,26 +156,76 @@ function restoreParaAnchor(pane: HTMLElement | null, anchor: TextScrollAnchor | 
   pane.scrollTop = Math.max(0, Math.min(maxTop, target))
 }
 
+let zoomCommitTimer: ReturnType<typeof setTimeout> | null = null
+let zoomMeasureTimer: ReturnType<typeof setTimeout> | null = null
+let lastZoomCommitAt = -Infinity
+let pendingLeftAnchor: TextScrollAnchor | null = null
+let pendingRightAnchor: TextScrollAnchor | null = null
+let zoomCommitSeq = 0
+
+async function commitTextZoom(): Promise<void> {
+  if (zoomCommitTimer !== null) {
+    clearTimeout(zoomCommitTimer)
+    zoomCommitTimer = null
+  }
+  const targetL = props.leftZoom
+  const targetR = props.rightZoom
+  const leftChanged = targetL !== appliedLeftZoom.value
+  const rightChanged = targetR !== appliedRightZoom.value
+  if (!leftChanged && !rightChanged) return
+
+  if (leftChanged && !pendingLeftAnchor) pendingLeftAnchor = captureParaAnchor(paneEn.value)
+  if (rightChanged && !pendingRightAnchor) pendingRightAnchor = captureParaAnchor(paneZh.value)
+
+  emit('beforeZoomLayout')
+  lastZoomCommitAt = performance.now()
+  appliedLeftZoom.value = targetL
+  appliedRightZoom.value = targetR
+
+  const seq = ++zoomCommitSeq
+  await nextTick()
+  if (seq !== zoomCommitSeq) return
+
+  if (leftChanged) restoreParaAnchor(paneEn.value, pendingLeftAnchor)
+  if (rightChanged) restoreParaAnchor(paneZh.value, pendingRightAnchor)
+
+  if (zoomMeasureTimer !== null) clearTimeout(zoomMeasureTimer)
+  zoomMeasureTimer = setTimeout(() => {
+    zoomMeasureTimer = null
+    pendingLeftAnchor = null
+    pendingRightAnchor = null
+    emit('afterZoomLayout')
+  }, TEXT_ZOOM_MEASURE_DEBOUNCE_MS)
+}
+
 watch(
   [() => props.leftZoom, () => props.rightZoom],
-  async ([nextL, nextR], [prevL, prevR]) => {
+  ([nextL, nextR], [prevL, prevR]) => {
     const leftChanged = nextL !== prevL
     const rightChanged = nextR !== prevR
     if (!leftChanged && !rightChanged) return
-    const leftAnchor = leftChanged ? captureParaAnchor(paneEn.value) : null
-    const rightAnchor = rightChanged ? captureParaAnchor(paneZh.value) : null
+    if (leftChanged && !pendingLeftAnchor) pendingLeftAnchor = captureParaAnchor(paneEn.value)
+    if (rightChanged && !pendingRightAnchor) pendingRightAnchor = captureParaAnchor(paneZh.value)
     emit('beforeZoomLayout')
-    await nextTick()
-    restoreParaAnchor(paneEn.value, leftAnchor)
-    restoreParaAnchor(paneZh.value, rightAnchor)
-    emit('afterZoomLayout')
+
+    const elapsed = performance.now() - lastZoomCommitAt
+    if (elapsed >= TEXT_ZOOM_THROTTLE_MS) {
+      void commitTextZoom()
+      return
+    }
+    if (zoomCommitTimer === null) {
+      zoomCommitTimer = setTimeout(() => {
+        zoomCommitTimer = null
+        void commitTextZoom()
+      }, Math.max(16, TEXT_ZOOM_THROTTLE_MS - elapsed))
+    }
   }
 )
 
 function onPaneWheel(side: ZoomPaneSide, event: WheelEvent): void {
   if (!event.ctrlKey && !event.metaKey) return
   event.preventDefault()
-  emit('paneWheelZoom', { side, deltaY: event.deltaY })
+  emit('paneWheelZoom', { side, deltaY: event.deltaY, deltaMode: event.deltaMode })
 }
 
 function handleForceDown(e: Event): void {
@@ -200,6 +260,14 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (zoomCommitTimer !== null) {
+    clearTimeout(zoomCommitTimer)
+    zoomCommitTimer = null
+  }
+  if (zoomMeasureTimer !== null) {
+    clearTimeout(zoomMeasureTimer)
+    zoomMeasureTimer = null
+  }
   if (platform.os === 'darwin' && paneEn.value) {
     paneEn.value.removeEventListener('webkitmouseforcedown', handleForceDown)
   }
@@ -244,6 +312,15 @@ defineExpose({
           <div
             v-for="(pair, i) in pairs"
             :key="'en' + i"
+            v-memo="[
+              pair,
+              i === linkedIdx ? linkedSent : -2,
+              enRenderMap.get(i),
+              enRenderMap.has(i) ? activeAnnotationId : '',
+              enRenderMap.has(i) ? flashAnnotationId : '',
+              i === findParaIdx,
+              retranslating.has(i)
+            ]"
             :data-p="i"
             class="para"
             :class="{
@@ -358,6 +435,15 @@ defineExpose({
           <div
             v-for="(pair, i) in pairs"
             :key="'zh' + i"
+            v-memo="[
+              pair,
+              i === linkedIdx ? linkedSent : -2,
+              zhRenderMap.get(i),
+              zhRenderMap.has(i) ? activeAnnotationId : '',
+              zhRenderMap.has(i) ? flashAnnotationId : '',
+              i === findParaIdx,
+              pair.zhStatus === 'pending' ? isLiveTranslating : false
+            ]"
             :data-p="i"
             class="para"
             :class="{
@@ -469,6 +555,7 @@ defineExpose({
   position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
+  text-rendering: auto;
   padding: 36px 40px 58vh;
 }
 
@@ -494,7 +581,6 @@ defineExpose({
   font-family: var(--reader-en-font);
   font-size: calc(var(--reader-en-size) * var(--pane-zoom, 1));
   line-height: var(--reader-en-leading);
-  text-wrap: pretty;
   color: var(--ink-primary);
 }
 
@@ -511,9 +597,10 @@ defineExpose({
 
 .para {
   position: relative;
+  contain: layout style;
   padding: 12px 18px;
   border-radius: 9px;
-  transition: background 0.24s var(--ease-out), box-shadow 0.24s var(--ease-out);
+  transition: background-color 0.14s var(--ease-out);
   margin-bottom: 10px;
 }
 

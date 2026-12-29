@@ -68,6 +68,8 @@ const {
   error,
   pageInfos,
   scale,
+  displayDpr,
+  stageStyle,
   pairsByPage,
   overlays,
   setCanvasRef,
@@ -99,13 +101,14 @@ defineExpose({ host, getHost: () => host.value, getPageText, getBasePageRotation
   <div ref="host" class="pdf-inplace">
     <div v-if="loading" class="pdf-tip">正在加载 PDF…</div>
     <div v-else-if="error" class="pdf-tip err">{{ error }}</div>
-    <div v-else class="pdf-pages-stage">
+    <div v-else class="pdf-pages-stage" :style="stageStyle">
       <PdfInplacePage
         v-for="info in pageInfos"
         :key="info.page"
         :info="info"
         :total-pages="pageInfos.length"
         :scale="scale"
+        :display-dpr="displayDpr"
         :mode="mode"
         :pairs="previewRotations?.[info.page] !== undefined ? EMPTY_PAIRS : (pairsByPage[info.page] ?? EMPTY_PAIRS)"
         :overlays="previewRotations?.[info.page] !== undefined ? EMPTY_OVERLAYS : (overlays[info.page] ?? EMPTY_OVERLAYS)"

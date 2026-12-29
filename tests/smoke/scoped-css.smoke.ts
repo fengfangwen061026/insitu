@@ -109,4 +109,20 @@ assert(
   'THEME_META accents align with unified warm brown palette across paper/sepia/ink'
 )
 
+// 5. 校验 Windows 平台默认中文字体回落避免 SimSun，并恢复 ClearType 原生文本渲染
+const win32Block = mainCss.match(/:root\[data-platform='win32'\]\s*\{([^}]*)\}/)?.[1] ?? ''
+const win32ZhSerif = win32Block.match(/--font-zh-serif:\s*([^;]+);/)?.[1] ?? ''
+assert(
+  win32ZhSerif.includes("'Microsoft YaHei UI'") &&
+    win32ZhSerif.includes("'Microsoft YaHei'") &&
+    !win32ZhSerif.includes('SimSun'),
+  'main.css Windows --font-zh-serif falls back to Microsoft YaHei instead of SimSun'
+)
+assert(
+  /:root\[data-platform='win32'\]\s+body\s*\{[^}]*-webkit-font-smoothing:\s*auto;[^}]*text-rendering:\s*auto;/.test(
+    mainCss
+  ),
+  'main.css preserves native DirectWrite ClearType text rendering on Windows'
+)
+
 console.log('\nALL SCOPED CSS SMOKE TESTS PASSED')

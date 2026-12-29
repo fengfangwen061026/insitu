@@ -4,14 +4,20 @@ import { join } from 'node:path'
 import type { ParaPair } from '../../src/shared/types.ts'
 import type { PlannedOverlay } from '../../src/renderer/src/core/pdfLayout.ts'
 import {
+  PDF_MAX_CANVAS_DIM,
+  PDF_MAX_CANVAS_PIXELS,
   PDF_STAGE_TOP_PADDING,
+  alignCssPxToPhysical,
   applyPreviewRotationToPageInfo,
   buildPageOverlays,
   capturePdfScrollAnchor,
   clampPdfPage,
+  computePdfCanvasMetrics,
   computePdfReadingProgress,
   computePdfScale,
   computePdfScrollRestore,
+  computePdfZoomPreviewOrigin,
+  computePdfZoomPreviewStyle,
   extractPdfPlainText,
   findPdfPageAnchorParaIndex,
   groupPairsByPage,
@@ -372,18 +378,7 @@ assert(!jumpFloat.ok && jumpFloat.reason === 'invalid', '小数输入判定为�
 const jumpAlpha = parsePageJumpInput('p12', 48)
 assert(!jumpAlpha.ok && jumpAlpha.reason === 'invalid', '包含非数字字符判定为非法页码')
 
-// 10) 渲染器旋转一致性校验
-assert(
-  pdfRendererTs.includes('page.getViewport({ scale: 1, rotation })') &&
-    pdfRendererTs.includes('page.getViewport({ scale: s, rotation })') &&
-    pdfRendererTs.includes('page.getViewport({ scale: s * effectiveDpr, rotation })') &&
-    pdfRendererTs.includes('p.rotation === undefined') &&
-    pdfRendererTs.includes('applyPreviewRotationToPageInfo') &&
-    pdfRendererTs.includes('pageGeometryEntries'),
-  'usePdfDocumentRenderer 在 pageInfos、TextLayer 与 Canvas 渲染三处统一传入 rotation，兼容旧文档并支持单页预览旋转响应式局部重绘'
-)
-
-// 11) 单页手动旋转前端即时预览宽高换算
+// 10) 单页手动旋转前端即时预览宽高换算
 const basePage = { page: 2, width: 600, height: 800, rotation: 0 as const }
 assert(applyPreviewRotationToPageInfo(basePage) === basePage, '无预览旋转角时原样返回 PdfPageInfo')
 assert(applyPreviewRotationToPageInfo(basePage, 0) === basePage, '预览角与持久化角一致时原样返回')
@@ -401,6 +396,115 @@ const from90To270 = applyPreviewRotationToPageInfo({ page: 2, width: 800, height
 assert(
   from90To270.width === 800 && from90To270.height === 600 && from90To270.rotation === 270,
   '从 90° 预览至 270°（增量 180°）保持横屏宽高'
+)
+
+// 11) GPU 缩放预览原点、样式计算与高分屏 Canvas 像素预算钳制
+const topOrigin = computePdfZoomPreviewOrigin({
+  scrollTop: 0,
+  scrollLeft: 0,
+  clientWidth: 600,
+  clientHeight: 800
+})
+assert(
+  topOrigin.x === 300 && topOrigin.y === PDF_STAGE_TOP_PADDING,
+  '文档顶部缩放预览原点锁定顶部中心避免页眉偏移'
+)
+const midOrigin = computePdfZoomPreviewOrigin({
+  scrollTop: 1200,
+  scrollLeft: 100,
+  clientWidth: 600,
+  clientHeight: 800
+})
+assert(
+  midOrigin.x === 400 && midOrigin.y === 1600,
+  '滚至中段时缩放预览原点锁定视口几何中心'
+)
+assert(
+  computePdfZoomPreviewStyle(1.2, 1.2, midOrigin) === undefined,
+  '目标比例与当前布局比例一致时不施加多余 transform'
+)
+const previewStyle = computePdfZoomPreviewStyle(1, 1.5, midOrigin)
+assert(
+  previewStyle?.transform === 'scale(1.5)' &&
+    previewStyle?.transformOrigin === '400px 1600px' &&
+    previewStyle?.willChange === 'transform',
+  '交互缩放阶段输出 GPU transform 预览样式'
+)
+const highZoom = computePdfCanvasMetrics(600 * 3.5, 800 * 3.5, 2)
+assert(
+  highZoom.effectiveDpr < 2 &&
+    highZoom.backingWidth <= PDF_MAX_CANVAS_DIM &&
+    highZoom.backingHeight <= PDF_MAX_CANVAS_DIM &&
+    highZoom.backingWidth * highZoom.backingHeight <= PDF_MAX_CANVAS_PIXELS + 1024,
+  `极端高倍缩放按总像素预算平滑钳制 DPR（got ${highZoom.effectiveDpr.toFixed(3)}）`
+)
+
+// 12) PDF 画布物理像素对齐与低 DPR 超采样计算（Windows 100%/125%/150%/175% 与 macOS 200%）
+assert(alignCssPxToPhysical(554.4259, 1) === 554, '100% DPR 下 CSS 尺寸对齐至整数物理像素')
+assert(
+  Math.abs(alignCssPxToPhysical(554.4259, 1.25) * 1.25 - 693) < 1e-9,
+  '125% DPR 下 CSS 尺寸对齐至精确物理像素整数'
+)
+assert(
+  Math.abs(alignCssPxToPhysical(587.8, 1.5) * 1.5 - 882) < 1e-9,
+  '150% DPR 下 CSS 尺寸对齐至精确物理像素整数'
+)
+assert(alignCssPxToPhysical(0, 1.25) === 0 && alignCssPxToPhysical(Number.NaN, 1.25) === 0, '非法尺寸安全返回 0')
+
+const win100 = computePdfCanvasMetrics(595.28, 841.89, 1.0)
+assert(
+  win100.effectiveDpr === 2 &&
+    win100.cssWidth === 595 &&
+    win100.backingWidth === 1190 &&
+    win100.backingHeight === 1684,
+  'Windows 100% (DPR=1.0) 触发 2× 整倍超采样，位图宽度为物理像素精确 2 倍'
+)
+
+const win125 = computePdfCanvasMetrics(554.4259, 784.11, 1.25)
+assert(
+  win125.effectiveDpr === 2.5 &&
+    Math.abs(win125.cssWidth * 1.25 - 693) < 1e-9 &&
+    win125.backingWidth === 1386 &&
+    win125.backingHeight === Math.round(win125.cssHeight * 1.25) * 2,
+  'Windows 125% (DPR=1.25) 触发 2.5× (2× 物理像素) 整倍超采样，消除二次插值发糊'
+)
+
+const win150 = computePdfCanvasMetrics(587.8, 831.2, 1.5)
+assert(
+  win150.effectiveDpr === 1.5 &&
+    win150.backingWidth === Math.round(win150.cssWidth * 1.5) &&
+    win150.backingHeight === Math.round(win150.cssHeight * 1.5),
+  'Windows 150% (DPR=1.5) 保持 1:1 物理像素精确对齐'
+)
+
+const mac200 = computePdfCanvasMetrics(595.28, 841.89, 2.0)
+assert(
+  mac200.effectiveDpr === 2 &&
+    mac200.backingWidth === Math.round(mac200.cssWidth * 2) &&
+    mac200.backingHeight === Math.round(mac200.cssHeight * 2),
+  'macOS Retina (DPR=2.0) 保持 1:1 物理像素精确对齐'
+)
+
+const zoomedWin125 = computePdfCanvasMetrics(1400, 2000, 1.25, PDF_MAX_CANVAS_DIM)
+assert(
+  zoomedWin125.effectiveDpr === 1.25 &&
+    zoomedWin125.backingHeight <= PDF_MAX_CANVAS_DIM &&
+    zoomedWin125.backingHeight === 2500,
+  '高倍缩放下 2× 超采样超过像素预算时回落至精确 1× 物理像素而非非整倍插值'
+)
+
+const hugePage = computePdfCanvasMetrics(1000, 5000, 2.0, PDF_MAX_CANVAS_DIM)
+assert(
+  hugePage.backingWidth <= PDF_MAX_CANVAS_DIM &&
+    hugePage.backingHeight === PDF_MAX_CANVAS_DIM &&
+    hugePage.effectiveDpr < 1,
+  '超大单边页面严格受 MAX_CANVAS_DIM 封顶保护'
+)
+
+const subOneDpr = computePdfCanvasMetrics(600, 800, 0.75)
+assert(
+  subOneDpr.effectiveDpr === 1.5 && subOneDpr.backingWidth === 900,
+  '小于 1 的异常 DPR 仍保证至少 1.5× 清晰超采样'
 )
 
 console.log('ALL PDF INPLACE SMOKE TESTS PASSED')

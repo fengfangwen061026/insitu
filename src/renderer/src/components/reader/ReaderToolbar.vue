@@ -306,7 +306,7 @@ defineExpose({ dismissOnEscape, handleOutsideMouseDown })
 
     <!-- 极细阅读进度线 -->
     <div class="reading-rail">
-      <div class="reading-rail-fill" :class="{ 'progress-shimmer': translating }" :style="{ width: pct + '%' }" />
+      <div class="reading-rail-fill" :class="{ 'progress-shimmer': translating }" :style="{ transform: `scaleX(${Math.max(0, Math.min(1, pct / 100))})` }" />
     </div>
   </div>
 </template>
@@ -491,10 +491,12 @@ defineExpose({ dismissOnEscape, handleOutsideMouseDown })
 }
 
 .reading-rail-fill {
+  width: 100%;
   height: 100%;
   background: var(--accent);
   opacity: 0.7;
-  transition: width 0.38s var(--ease-spring-gentle);
+  transform-origin: left center;
+  transition: transform 0.38s var(--ease-spring-gentle);
 }
 
 /* PDF Segmented Mode Control */

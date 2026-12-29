@@ -1083,6 +1083,25 @@ export async function checkForUpdates(userInitiated = false): Promise<UpdateStat
       return snapshot()
     }
 
+    // 后台静默源短暂落后于主源时，保留已发现或已下载校验的更新状态，避免误覆盖为 up-to-date 或回退到旧版本
+    if (
+      !userInitiated &&
+      (prevStatus === 'available' || prevStatus === 'downloaded') &&
+      prevRelease !== null &&
+      isNewerVersion(prevRelease.version, state.build.version) &&
+      isNewerVersion(prevRelease.version, release.version)
+    ) {
+      setState({
+        status: prevStatus,
+        release: prevRelease,
+        stage: prevStatus === 'downloaded' ? '下载完成' : '',
+        progress: prevStatus === 'downloaded' ? 100 : null,
+        downloadedPath: prevStatus === 'downloaded' ? prevDownloadedPath : '',
+        checkedAt: now
+      })
+      return snapshot()
+    }
+
     if (!isNewerVersion(release.version, state.build.version)) {
       setState({
         status: 'up-to-date',

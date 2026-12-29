@@ -68,6 +68,7 @@ const {
   isSampleDoc,
   canInplace,
   pdfLoadError,
+  initialPdfPage,
   currentPdfPage,
   totalPdfPages,
   pct,
@@ -700,7 +701,7 @@ onBeforeUnmount(() => {
             :active-annotation-id="annotationPopover.open ? annotationPopover.annotationId : ''"
             :flash-annotation-id="flashAnnotationId"
             :should-suppress-pair-click="shouldSuppressPdfPairClick"
-            :initial-page="currentPdfPage"
+            :initial-page="initialPdfPage"
             :left-zoom="leftZoom"
             :right-zoom="rightZoom"
             :dual-sync-zoom="prefs.dualSyncZoom"
@@ -710,7 +711,7 @@ onBeforeUnmount(() => {
             @annotation-click="onCanvasAnnotationClick"
             @load-error="reportPdfLoadError"
             @pane-interact="setActiveZoomSide"
-            @pane-wheel-zoom="handleWheelZoom($event.side, $event.deltaY)"
+            @pane-wheel-zoom="handleWheelZoom($event.side, $event.deltaY, $event.deltaMode)"
             @pane-zoom-in="zoomIn($event)"
             @pane-zoom-out="zoomOut($event)"
             @pane-zoom-reset="resetZoom($event)"
@@ -739,7 +740,7 @@ onBeforeUnmount(() => {
             @zh-click="onZhClick"
             @retranslate="retranslate"
             @pane-interact="setActiveZoomSide"
-            @pane-wheel-zoom="handleWheelZoom($event.side, $event.deltaY)"
+            @pane-wheel-zoom="handleWheelZoom($event.side, $event.deltaY, $event.deltaMode)"
             @pane-zoom-in="zoomIn($event)"
             @pane-zoom-out="zoomOut($event)"
             @pane-zoom-reset="resetZoom($event)"

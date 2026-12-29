@@ -141,9 +141,20 @@ assert(
       customStack.ui.startsWith(`'${getCustomFontCssFamily('f1234abcd')}',`) &&
       customStack.display.startsWith(`'${getCustomFontCssFamily('f1234abcd')}',`) &&
       customStack.readerEn.startsWith(`'${getCustomFontCssFamily('f1234abcd')}',`) &&
-      customStack.readerZh.startsWith(`'${getCustomFontCssFamily('f1234abcd')}',`)
+      customStack.readerZh.startsWith(`'${getCustomFontCssFamily('f1234abcd')}',`) &&
+      customStack.display.includes("'Microsoft YaHei UI'") &&
+      !customStack.display.includes("'SimSun'")
   ),
-  'custom font stack prepends safe custom family across UI, display, and bilingual reader tokens'
+  'custom font stack prepends safe custom family and avoids SimSun fallback on Windows'
+)
+const songStack = buildGlobalFontStack('song')
+assert(
+  Boolean(
+    songStack &&
+      songStack.readerZh.includes("'Microsoft YaHei UI'") &&
+      !songStack.readerZh.includes("'SimSun'")
+  ),
+  'song preset falls back cleanly to Microsoft YaHei on stock Windows without SimSun'
 )
 assert(
   buildCustomFontPreviewFamily('f1234abcd').includes('BilingualReaderCustom-f1234abcd'),

@@ -1,13 +1,15 @@
 // 冒烟测试：阅读器放大缩小纯逻辑（边界钳制、步进、滚轮/捏合、双栏同步与独立模式、文案格式化）
 import {
+  applyContinuousWheelZoom,
   applyPaneZoomChange,
-  applyWheelReaderZoom,
   clampReaderZoom,
+  createReaderWindowZoomGuard,
   DEFAULT_READER_ZOOM,
   formatDualZoomLabel,
   formatZoomPercent,
   MAX_READER_ZOOM,
   MIN_READER_ZOOM,
+  normalizeWheelDeltaY,
   resolveZoomTargetForView,
   stepPaneZoom,
   stepReaderZoom,
@@ -37,15 +39,18 @@ assert(stepReaderZoom(1.03, 1) === 1.1 && stepReaderZoom(1.03, -1) === 1, '细�
 assert(stepReaderZoom(MIN_READER_ZOOM, -1) === MIN_READER_ZOOM, '到达下限后继续缩小保持 50%')
 assert(stepReaderZoom(MAX_READER_ZOOM, 1) === MAX_READER_ZOOM, '到达上限后继续放大保持 250%')
 
-// 3) applyWheelReaderZoom 鼠标滚轮与触控板捏合
-assert(applyWheelReaderZoom(1, -120) === 1.1, '离散滚轮上滚放大一档（10%）')
-assert(applyWheelReaderZoom(1, 120) === 0.9, '离散滚轮下滚缩小一档（10%）')
-const pinchIn = applyWheelReaderZoom(1, -10)
-const pinchOut = applyWheelReaderZoom(1, 10)
+// 3) 滚轮单位换算与触控板连续捏合缩放
+assert(normalizeWheelDeltaY(-120, 0) === -120, '像素模式滚轮保持原位移')
+assert(normalizeWheelDeltaY(-3, 1) === -120 && normalizeWheelDeltaY(1, 2) === 120, '兼容 Windows 行/页滚轮单位换算')
+assert(normalizeWheelDeltaY(0, 0) === 0 && normalizeWheelDeltaY(Number.NaN, 1) === 0, '零或非有限滚轮位移归零')
+const pinchIn = applyContinuousWheelZoom(1, -10)
+const pinchOut = applyContinuousWheelZoom(1, 10)
 assert(pinchIn > 1 && pinchIn < 1.1, `触控板放大捏合连续微调 (${pinchIn})`)
 assert(pinchOut < 1 && pinchOut > 0.9, `触控板缩小捏合连续微调 (${pinchOut})`)
-assert(applyWheelReaderZoom(1, -1) === 1.01, '极轻微捏合也保证至少 1% 响应')
-assert(applyWheelReaderZoom(1.2, 0) === 1.2, '零滚轮位移保持原倍率')
+assert(applyContinuousWheelZoom(1, -1) === 1.01, '极轻微捏合也保证至少 1% 响应')
+assert(applyContinuousWheelZoom(1.2, 0) === 1.2, '零滚轮位移保持原倍率')
+const coalescedPinch = applyContinuousWheelZoom(1, -30)
+assert(coalescedPinch > pinchIn && coalescedPinch <= 1.25, `单帧累积触控板捏合连续缩放 (${coalescedPinch})`)
 
 // 4) 双栏同步 vs 双栏独立缩放
 const initial = { left: 1, right: 1 }
@@ -85,5 +90,47 @@ assert(formatDualZoomLabel(1.2, 1.2, true, false) === '120%', '双栏独立但�
 assert(formatDualZoomLabel(1.4, 1, true, false) === '140/100%', '双栏独立且比例不同时显示紧凑双值')
 assert(formatDualZoomLabel(1.4, 0.85, false, false, 'right') === '85%', '单栏原位视图显示右栏（译文）比例')
 assert(formatDualZoomLabel(1.4, 0.85, false, false, 'left') === '140%', '单栏原版视图显示左栏（原文）比例')
+
+// 8) 阅读器主视图与窗口级 webFrame.setZoomLevel 隔离
+let mockWindowZoom = 0
+const readerActions: string[] = []
+const guard = createReaderWindowZoomGuard({
+  getZoomLevel: () => mockWindowZoom,
+  setZoomLevel: (level) => {
+    mockWindowZoom = level
+  },
+  applyWindowZoom: (action) => {
+    if (action === 'reset') mockWindowZoom = 0
+    else mockWindowZoom += action === 'in' ? 0.5 : -0.5
+  }
+})
+
+guard.handleZoomCommand(false, 'in', () => false)
+assert(mockWindowZoom === 0.5, '非阅读页缩放命令正常作用于窗口缩放')
+
+guard.syncView(true)
+assert(mockWindowZoom === 0, '进入阅读器主视图时立即归零窗口级缩放以保护 DPR 清晰度')
+
+guard.handleZoomCommand(true, 'in', (action) => {
+  readerActions.push(action)
+  return true
+})
+assert(
+  mockWindowZoom === 0 && readerActions.join(',') === 'in',
+  '阅读器内缩放命令仅作用于阅读器原生缩放，不污染窗口级 zoomLevel'
+)
+
+mockWindowZoom = -0.5
+guard.handleZoomCommand(true, 'reset', (action) => {
+  readerActions.push(action)
+  return false
+})
+assert(
+  mockWindowZoom === 0 && readerActions.join(',') === 'in,reset',
+  '即使阅读器内外部 zoomLevel 发生漂移或未命中分发，也强制保持窗口缩放归零'
+)
+
+guard.syncView(false)
+assert(mockWindowZoom === 0.5, '离开阅读器后恢复此前在非阅读页设置的窗口缩放')
 
 console.log('\nALL READER ZOOM SMOKE TESTS PASSED')

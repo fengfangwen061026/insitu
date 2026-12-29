@@ -33,7 +33,7 @@ const emit = defineEmits<{
   'annotation-click': [payload: { annotation: ReaderAnnotation; rect: { left: number; top: number; right: number; bottom: number } }]
   'load-error': [message: string]
   paneInteract: [side: ZoomPaneSide]
-  paneWheelZoom: [payload: { side: ZoomPaneSide; deltaY: number }]
+  paneWheelZoom: [payload: { side: ZoomPaneSide; deltaY: number; deltaMode: number }]
   paneZoomIn: [side: ZoomPaneSide]
   paneZoomOut: [side: ZoomPaneSide]
   paneZoomReset: [side: ZoomPaneSide]
@@ -81,7 +81,7 @@ watch(
 function onPaneWheel(side: ZoomPaneSide, event: WheelEvent): void {
   if (!event.ctrlKey && !event.metaKey) return
   event.preventDefault()
-  emit('paneWheelZoom', { side, deltaY: event.deltaY })
+  emit('paneWheelZoom', { side, deltaY: event.deltaY, deltaMode: event.deltaMode })
 }
 
 function onBeforePaneScaleLayout(): void {

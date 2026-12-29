@@ -1,14 +1,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type ComputedRef, type Ref } from 'vue'
 import type { WindowZoomAction } from '@shared/platform'
 import {
+  applyContinuousWheelZoom,
   applyPaneZoomChange,
-  applyWheelReaderZoom,
   DEFAULT_READER_ZOOM,
   formatDualZoomLabel,
   MAX_READER_ZOOM,
   MIN_READER_ZOOM,
+  normalizeWheelDeltaY,
   resolveZoomTargetForView,
   stepPaneZoom,
+  stepReaderZoom,
   syncReaderZoomState,
   type ReaderZoomState,
   type ZoomPaneSide,
@@ -72,10 +74,55 @@ export function useReaderZoom(options: UseReaderZoomOptions) {
     zoomByDocId.set(id, { left: leftZoom.value, right: rightZoom.value })
   }
 
+  let wheelZoomRafId: number | null = null
+  let pendingWheelSide: ZoomPaneSide = 'left'
+  let pendingDiscreteSteps = 0
+  let pendingContinuousDelta = 0
+
+  function cancelPendingWheelZoom(): void {
+    if (wheelZoomRafId !== null) {
+      cancelAnimationFrame(wheelZoomRafId)
+      wheelZoomRafId = null
+    }
+    pendingDiscreteSteps = 0
+    pendingContinuousDelta = 0
+  }
+
   function applyState(next: ReaderZoomState): void {
     leftZoom.value = next.left
     rightZoom.value = next.right
     persistCurrent()
+  }
+
+  function flushPendingWheelZoom(): void {
+    wheelZoomRafId = null
+    const side = pendingWheelSide
+    const steps = pendingDiscreteSteps
+    const continuous = pendingContinuousDelta
+    pendingDiscreteSteps = 0
+    pendingContinuousDelta = 0
+    if (steps === 0 && continuous === 0) return
+
+    activeSide.value = side
+    let next = side === 'right' ? rightZoom.value : leftZoom.value
+    if (steps !== 0) {
+      const dir: 1 | -1 = steps > 0 ? 1 : -1
+      const count = Math.min(4, Math.abs(steps))
+      for (let i = 0; i < count; i++) {
+        next = stepReaderZoom(next, dir)
+      }
+    }
+    if (continuous !== 0) {
+      next = applyContinuousWheelZoom(next, continuous)
+    }
+    applyState(
+      applyPaneZoomChange(
+        { left: leftZoom.value, right: rightZoom.value },
+        side,
+        next,
+        prefs.dualSyncZoom
+      )
+    )
   }
 
   function hydrateForDoc(id: string | null): void {
@@ -112,6 +159,7 @@ export function useReaderZoom(options: UseReaderZoomOptions) {
   }
 
   function setZoom(target: ZoomTarget, zoom: number): void {
+    cancelPendingWheelZoom()
     if (target === 'left' || target === 'right') {
       activeSide.value = target
     }
@@ -126,6 +174,7 @@ export function useReaderZoom(options: UseReaderZoomOptions) {
   }
 
   function zoomIn(target?: ZoomTarget): void {
+    cancelPendingWheelZoom()
     const resolved = target ?? currentTarget.value
     if (resolved === 'left' || resolved === 'right') {
       activeSide.value = resolved
@@ -141,6 +190,7 @@ export function useReaderZoom(options: UseReaderZoomOptions) {
   }
 
   function zoomOut(target?: ZoomTarget): void {
+    cancelPendingWheelZoom()
     const resolved = target ?? currentTarget.value
     if (resolved === 'left' || resolved === 'right') {
       activeSide.value = resolved
@@ -161,21 +211,26 @@ export function useReaderZoom(options: UseReaderZoomOptions) {
   }
 
   function resetAllZoom(): void {
+    cancelPendingWheelZoom()
     applyState({ left: DEFAULT_READER_ZOOM, right: DEFAULT_READER_ZOOM })
   }
 
-  function handleWheelZoom(side: ZoomPaneSide, deltaY: number): void {
-    activeSide.value = side
-    const base = side === 'right' ? rightZoom.value : leftZoom.value
-    const next = applyWheelReaderZoom(base, deltaY)
-    applyState(
-      applyPaneZoomChange(
-        { left: leftZoom.value, right: rightZoom.value },
-        side,
-        next,
-        prefs.dualSyncZoom
-      )
-    )
+  function handleWheelZoom(side: ZoomPaneSide, deltaY: number, deltaMode = 0): void {
+    const normalized = normalizeWheelDeltaY(deltaY, deltaMode)
+    if (normalized === 0) return
+    if (wheelZoomRafId !== null && pendingWheelSide !== side) {
+      cancelAnimationFrame(wheelZoomRafId)
+      flushPendingWheelZoom()
+    }
+    pendingWheelSide = side
+    if (Math.abs(normalized) >= 40) {
+      pendingDiscreteSteps += normalized < 0 ? 1 : -1
+    } else {
+      pendingContinuousDelta += normalized
+    }
+    if (wheelZoomRafId === null) {
+      wheelZoomRafId = requestAnimationFrame(flushPendingWheelZoom)
+    }
   }
 
   const commandHandler = (action: WindowZoomAction): void => {
@@ -189,6 +244,7 @@ export function useReaderZoom(options: UseReaderZoomOptions) {
   })
 
   onBeforeUnmount(() => {
+    cancelPendingWheelZoom()
     if (activeCommandHandler === commandHandler) {
       activeCommandHandler = null
     }

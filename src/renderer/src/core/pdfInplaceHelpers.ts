@@ -5,6 +5,101 @@ import type { PlannedOverlay } from './pdfLayout'
 export type { PdfPageInfo }
 
 export const PDF_STAGE_TOP_PADDING = 22
+export const PDF_MAX_CANVAS_DIM = 4096
+export const PDF_MAX_CANVAS_PIXELS = 8_388_608
+export const PDF_LOW_DPR_THRESHOLD = 1.5
+export const PDF_MIN_SUPERSAMPLE_DPR = 1.5
+
+export interface PdfCanvasMetrics {
+  cssWidth: number
+  cssHeight: number
+  backingWidth: number
+  backingHeight: number
+  effectiveDpr: number
+}
+
+/** 将 CSS 逻辑像素尺寸对齐到整数物理像素边界，消除非整数系统缩放下的二次插值发糊 */
+export function alignCssPxToPhysical(dim: number, dpr: number): number {
+  if (!Number.isFinite(dim) || dim <= 0) return 0
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1
+  return Math.max(1, Math.round(dim * safeDpr)) / safeDpr
+}
+
+/** 计算 PDF 画布的物理像素对齐 CSS 尺寸、低 DPR 超采样倍率与位图尺寸 */
+export function computePdfCanvasMetrics(
+  cssBaseWidth: number,
+  cssBaseHeight: number,
+  rawDpr: number,
+  maxCanvasDim = PDF_MAX_CANVAS_DIM,
+  maxCanvasPixels = PDF_MAX_CANVAS_PIXELS
+): PdfCanvasMetrics {
+  const safeDpr = Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1
+  const safeW = Number.isFinite(cssBaseWidth) && cssBaseWidth > 0 ? cssBaseWidth : 1
+  const safeH = Number.isFinite(cssBaseHeight) && cssBaseHeight > 0 ? cssBaseHeight : 1
+  const safeMaxDim = Number.isFinite(maxCanvasDim) && maxCanvasDim >= 1 ? Math.floor(maxCanvasDim) : PDF_MAX_CANVAS_DIM
+  const safeMaxPixels =
+    Number.isFinite(maxCanvasPixels) && maxCanvasPixels >= 1 ? Math.floor(maxCanvasPixels) : PDF_MAX_CANVAS_PIXELS
+  const cssWidth = alignCssPxToPhysical(safeW, safeDpr)
+  const cssHeight = alignCssPxToPhysical(safeH, safeDpr)
+  const maxAllowedDpr = Math.min(
+    safeMaxDim / Math.max(cssWidth, cssHeight, 1),
+    Math.sqrt(safeMaxPixels / Math.max(cssWidth * cssHeight, 1))
+  )
+  const desiredDpr = safeDpr < PDF_LOW_DPR_THRESHOLD ? Math.max(safeDpr * 2, PDF_MIN_SUPERSAMPLE_DPR) : safeDpr
+  const effectiveDpr = desiredDpr <= maxAllowedDpr
+    ? desiredDpr
+    : safeDpr >= 1 && safeDpr < PDF_LOW_DPR_THRESHOLD && safeDpr <= maxAllowedDpr
+      ? safeDpr
+      : maxAllowedDpr
+  return {
+    cssWidth,
+    cssHeight,
+    backingWidth: Math.max(1, Math.min(safeMaxDim, Math.round(cssWidth * effectiveDpr))),
+    backingHeight: Math.max(1, Math.min(safeMaxDim, Math.round(cssHeight * effectiveDpr))),
+    effectiveDpr
+  }
+}
+
+export interface PdfZoomPreviewOrigin {
+  x: number
+  y: number
+}
+
+/** 根据容器滚动与视口尺寸计算 PDF 缩放 GPU 预览的中心变换原点（页面舞台坐标系） */
+export function computePdfZoomPreviewOrigin(
+  container: Pick<PdfScrollContainerMetrics, 'scrollTop' | 'scrollLeft' | 'clientHeight' | 'clientWidth'>
+): PdfZoomPreviewOrigin {
+  const x = Math.max(0, container.scrollLeft + container.clientWidth * 0.5)
+  const y =
+    container.scrollTop <= 1
+      ? PDF_STAGE_TOP_PADDING
+      : Math.max(PDF_STAGE_TOP_PADDING, container.scrollTop + container.clientHeight * 0.5)
+  return { x, y }
+}
+
+/** 计算 GPU 缩放预览的 CSS transform 样式；缩放比与当前布局比例一致时返回 undefined */
+export function computePdfZoomPreviewStyle(
+  layoutScale: number,
+  targetScale: number,
+  origin: PdfZoomPreviewOrigin | null
+): Record<string, string> | undefined {
+  if (
+    !origin ||
+    !Number.isFinite(layoutScale) ||
+    !Number.isFinite(targetScale) ||
+    layoutScale <= 0 ||
+    targetScale <= 0
+  ) {
+    return undefined
+  }
+  const ratio = targetScale / layoutScale
+  if (!Number.isFinite(ratio) || Math.abs(ratio - 1) < 1e-4) return undefined
+  return {
+    transform: `scale(${ratio})`,
+    transformOrigin: `${origin.x}px ${origin.y}px`,
+    willChange: 'transform'
+  }
+}
 
 export type PdfScrollAnchorAlign = 'top' | 'center'
 

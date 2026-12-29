@@ -21,9 +21,11 @@ import {
   type ImportCustomFontsOutcome
 } from '@renderer/stores/fonts'
 import { prefs } from '@renderer/stores/preferences'
+import { platform } from '@renderer/utils/platform'
 import { toast } from '@renderer/utils/toast'
 import AppIcon from '@renderer/components/AppIcon.vue'
 
+const isWindows = platform.os === 'win32'
 const dragOver = ref(false)
 const importErrors = ref<string[]>([])
 const deletingId = ref<string | null>(null)
@@ -178,6 +180,9 @@ async function onDeleteCustom(font: CustomFontMeta): Promise<void> {
       <p class="desc">
         应用后将对书架、双语正文、单词本、AI 助手与系统界面全局生效（音标与等宽代码保留专用字体）。
       </p>
+      <p v-if="isWindows" class="win-font-tip">
+        Windows 未内置思源宋体，系统默认中文已优先回落至清晰微软雅黑以防点阵宋体发虚；如需书卷宋体观感，可在下方导入思源宋体或霞鹜文楷等本地字体。
+      </p>
 
       <div class="font-grid" role="group" aria-label="常用预设字体">
         <button
@@ -327,6 +332,16 @@ async function onDeleteCustom(font: CustomFontMeta): Promise<void> {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 11px;
+}
+
+.win-font-tip {
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 11px;
 }
 
 .font-card {

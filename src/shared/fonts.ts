@@ -52,7 +52,7 @@ const CUSTOM_FONT_FALLBACK_UI =
   "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Noto Sans SC', 'WenQuanYi Micro Hei', 'DejaVu Sans', sans-serif"
 
 const CUSTOM_FONT_FALLBACK_SERIF =
-  "ui-serif, 'New York', 'Iowan Old Style', Georgia, 'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', 'STSong', 'SimSun', 'AR PL UMing CN', serif"
+  "ui-serif, 'New York', 'Iowan Old Style', Georgia, 'Songti SC', 'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'STSong', 'Microsoft YaHei UI', 'Microsoft YaHei', 'AR PL UMing CN', serif"
 
 /**
  * 精选常用好看字体预设（兼顾 macOS / Windows / Linux 三端原生字体与常见开源字体）。
@@ -73,7 +73,7 @@ export const PRESET_FONTS: readonly PresetFontDefinition[] = [
     subtitle: '书卷明朝 · 典籍精读',
     sample: 'Aa 文韵',
     fontFamily:
-      "'Iowan Old Style', 'New York', Georgia, 'Palatino Linotype', 'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'SimSun', 'AR PL UMing CN', serif",
+      "'Iowan Old Style', 'New York', Georgia, 'Palatino Linotype', 'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Songti SC', 'STSong', 'STZhongsong', 'Microsoft YaHei UI', 'Microsoft YaHei', 'AR PL UMing CN', serif",
     zhTracking: '0.015em'
   },
   {

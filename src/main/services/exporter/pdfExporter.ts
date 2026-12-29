@@ -70,7 +70,7 @@ const CSS = `
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; color: #1d1b19; background: #fff; }
 body { font-family: "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC", Arial, sans-serif; font-size: 10.5pt; line-height: 1.62; }
-h1 { font-family: "Noto Serif CJK SC", "Songti SC", "SimSun", serif; font-size: 20pt; margin: 0 0 12pt; }
+h1 { font-family: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "Microsoft YaHei", "SimSun", serif; font-size: 20pt; margin: 0 0 12pt; }
 h2 { font-size: 12pt; margin: 12pt 0 5pt; }
 p { margin: 0 0 7pt; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cover { page-break-after: always; }

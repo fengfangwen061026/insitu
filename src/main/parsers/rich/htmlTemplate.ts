@@ -136,7 +136,7 @@ export function wrapPrintHtml(bodyHtml: string, options: WrapPrintHtmlOptions = 
   let pageRule = '@page { size: A4 portrait; margin: 18mm 18mm 18mm 18mm; }'
   let modeCss = `
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'PingFang SC', 'Segoe UI', 'Noto Sans SC', Arial, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Noto Sans SC', Arial, sans-serif;
       font-size: 11pt;
       line-height: 1.68;
       color: #1c1917;
@@ -195,7 +195,7 @@ export function wrapPrintHtml(bodyHtml: string, options: WrapPrintHtmlOptions = 
       background: #f5f5f4;
       border: 0.6pt solid #e7e5e4;
       border-radius: 4pt;
-      font-family: 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+      font-family: 'SF Mono', Menlo, 'Cascadia Mono', Consolas, 'Microsoft YaHei', 'Liberation Mono', monospace;
       font-size: 9.2pt;
       line-height: 1.48;
       white-space: pre-wrap;
@@ -203,7 +203,7 @@ export function wrapPrintHtml(bodyHtml: string, options: WrapPrintHtmlOptions = 
       break-inside: avoid;
     }
     code {
-      font-family: 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+      font-family: 'SF Mono', Menlo, 'Cascadia Mono', Consolas, 'Microsoft YaHei', 'Liberation Mono', monospace;
       font-size: 9.5pt;
       background: #f5f5f4;
       padding: 1pt 3.5pt;
@@ -239,7 +239,7 @@ export function wrapPrintHtml(bodyHtml: string, options: WrapPrintHtmlOptions = 
       * { box-sizing: border-box; }
       html, body { margin: 0; padding: 0; background: #ffffff; }
       body {
-        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', 'PingFang SC', 'Segoe UI', Arial, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Noto Sans SC', Arial, sans-serif;
         color: #18181b;
       }
       .slide {
@@ -327,7 +327,7 @@ export function wrapPrintHtml(bodyHtml: string, options: WrapPrintHtmlOptions = 
     pageRule = '@page { size: A4 landscape; margin: 12mm; }'
     modeCss = `
       body {
-        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'PingFang SC', 'Segoe UI', Arial, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'PingFang SC', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', 'Noto Sans SC', Arial, sans-serif;
         font-size: 9.5pt;
         line-height: 1.45;
         color: #1c1917;

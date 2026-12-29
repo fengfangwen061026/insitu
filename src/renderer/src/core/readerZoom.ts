@@ -5,6 +5,8 @@
  * 双栏同步或独立缩放状态变换与展示文案格式化。
  */
 
+import type { WindowZoomAction } from '@shared/platform'
+
 export type ZoomPaneSide = 'left' | 'right'
 export type ZoomTarget = ZoomPaneSide | 'both'
 
@@ -36,18 +38,19 @@ export function stepReaderZoom(current: number, direction: 1 | -1): number {
   return clampReaderZoom(next)
 }
 
-/**
- * 处理 Ctrl/Cmd + 滚轮与触控板双指捏合缩放：
- * - 大步长离散滚轮（|deltaY| >= 40）按 10% 整档缩放
- * - 触控板捏合（小 deltaY）按指数连续缩放，保证跟手细腻
- */
-export function applyWheelReaderZoom(current: number, deltaY: number): number {
+/** 将不同滚轮单位（像素 / 行 / 页）统一换算为像素位移（兼容 Windows 行滚动鼠标驱动） */
+export function normalizeWheelDeltaY(deltaY: number, deltaMode = 0): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 0
+  if (deltaMode === 1) return deltaY * 40
+  if (deltaMode === 2) return deltaY * 120
+  return deltaY
+}
+
+/** 处理触控板连续捏合缩放（支持单帧内多次小位移累积后一次性应用） */
+export function applyContinuousWheelZoom(current: number, deltaY: number): number {
   const cur = clampReaderZoom(current)
   if (!Number.isFinite(deltaY) || deltaY === 0) return cur
-  if (Math.abs(deltaY) >= 40) {
-    return stepReaderZoom(cur, deltaY < 0 ? 1 : -1)
-  }
-  const clampedDelta = Math.max(-39, Math.min(39, deltaY))
+  const clampedDelta = Math.max(-160, Math.min(160, deltaY))
   const scaled = clampReaderZoom(cur * Math.exp(-clampedDelta * 0.006))
   if (scaled === cur && Math.abs(clampedDelta) >= 1) {
     return clampReaderZoom(cur + (clampedDelta < 0 ? 0.01 : -0.01))
@@ -127,4 +130,63 @@ export function formatDualZoomLabel(
     return `${leftPct}%`
   }
   return `${leftPct}/${rightPct}%`
+}
+
+export interface WindowZoomBridge {
+  getZoomLevel: () => number
+  setZoomLevel: (level: number) => void
+  applyWindowZoom: (action: WindowZoomAction) => void
+}
+
+/**
+ * 阅读器视图与窗口级缩放（webFrame.setZoomLevel）隔离器：
+ * - 进入阅读器时暂存非阅读页的窗口缩放并归零，防止非整倍缩放污染 DPR 导致 PDF/正文发糊；
+ * - 离开阅读器时恢复此前在非阅读页设置的窗口缩放；
+ * - 在阅读器内收到缩放命令时先确保窗口缩放归零，再交给阅读器原生缩放处理。
+ */
+export function createReaderWindowZoomGuard(bridge: WindowZoomBridge) {
+  let inReader = false
+  let savedShellZoomLevel = 0
+
+  function syncView(isReaderView: boolean): void {
+    if (isReaderView) {
+      const cur = bridge.getZoomLevel()
+      if (!inReader) {
+        savedShellZoomLevel = Number.isFinite(cur) ? cur : 0
+        inReader = true
+      }
+      if (cur !== 0) {
+        bridge.setZoomLevel(0)
+      }
+      return
+    }
+    if (inReader) {
+      inReader = false
+      if (bridge.getZoomLevel() !== savedShellZoomLevel) {
+        bridge.setZoomLevel(savedShellZoomLevel)
+      }
+    }
+  }
+
+  function handleZoomCommand(
+    isReaderView: boolean,
+    action: WindowZoomAction,
+    dispatchReaderZoom: (action: WindowZoomAction) => boolean
+  ): void {
+    if (isReaderView) {
+      if (bridge.getZoomLevel() !== 0) {
+        bridge.setZoomLevel(0)
+      }
+      dispatchReaderZoom(action)
+      return
+    }
+    bridge.applyWindowZoom(action)
+    const next = bridge.getZoomLevel()
+    savedShellZoomLevel = Number.isFinite(next) ? next : 0
+  }
+
+  return {
+    syncView,
+    handleZoomCommand
+  }
 }

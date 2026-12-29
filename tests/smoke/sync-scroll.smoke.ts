@@ -8,6 +8,7 @@ import {
   type ParaAnchor
 } from '../../src/renderer/src/core/syncScroll.ts'
 import { createDualSyncScroll } from '../../src/renderer/src/composables/useDualSyncScroll.ts'
+import { createPdfDualSyncScroll } from '../../src/renderer/src/composables/usePdfDualSyncScroll.ts'
 
 const assert = (cond: boolean, msg: string): void => {
   if (!cond) {
@@ -175,6 +176,27 @@ assert(arbiter.shouldSyncFrom('left', 500, afterIdle + 50) === false, 'suppressA
 assert(arbiter.shouldSyncFrom('right', 500, afterIdle + 50) === false, 'suppressAll 期内右栏静音')
 assert(arbiter.shouldSyncFrom('left', 520, afterIdle + 250) === true, 'suppressAll 过期后恢复同步')
 
+// 快速连滚跨帧中间态回声拦截：连续写入 500 -> 1200 -> 2200 后，即便超过 driverLockMs，
+// 只要仍在 echoWindowMs 内且回声落在 [prev, latest] 区间，仍拦截且绝不反向夺权拉扯
+const burstArbiter = createSyncArbiter({ echoWindowMs: 360, echoTolerancePx: 3, driverLockMs: 140 })
+burstArbiter.markUserIntent('left', 0)
+burstArbiter.recordProgrammaticScroll('right', 500, 16, 0)
+burstArbiter.recordProgrammaticScroll('right', 1200, 32, 500)
+burstArbiter.recordProgrammaticScroll('right', 2200, 48, 1200)
+assert(
+  burstArbiter.shouldSyncFrom('right', 1180, 260) === false,
+  '快速滚动后超过 driverLockMs 到达的中间态回声仍被拦截，不反向拉回主动侧'
+)
+assert(
+  burstArbiter.shouldSyncFrom('right', 2202.5, 320) === false,
+  'Windows 125%/150% DPI 亚像素舍入误差（2.5px）内的程序回声仍被拦截'
+)
+burstArbiter.markUserIntent('right', 330)
+assert(
+  burstArbiter.shouldSyncFrom('right', 1500, 330) === true,
+  '用户显式切到右栏后立即清除回声区间并 0ms 接管'
+)
+
 // 4) createDualSyncScroll：关闭双栏联动时，右栏独立滚动不覆写左栏位置、活跃段落与进度
 type FakeListener = (ev?: unknown) => void
 interface FakeParaEl {
@@ -268,7 +290,7 @@ try {
   })
 
   // 关闭联动：仅滚右栏到第 10 段，不能篡改左栏 scrollTop、activeIdx 或触发进度保存
-  rightPane.dispatch('wheel')
+  rightPane.dispatch('wheel', { ctrlKey: false, metaKey: false })
   rightPane.scrollTop = 1000
   rightPane.dispatch('scroll')
   assert(leftPane.scrollTop === 0, '关闭联动时滚动右栏不推动左栏 scrollTop')
@@ -276,7 +298,7 @@ try {
   assert(visibleRangeCalls === 0, '关闭联动时滚动右栏不触发进度保存回调')
 
   // 关闭联动：滚动左栏仍正常跟踪左栏活跃段与进度，且不推动右栏
-  leftPane.dispatch('wheel')
+  leftPane.dispatch('wheel', { ctrlKey: false, metaKey: false })
   leftPane.scrollTop = 400
   leftPane.dispatch('scroll')
   assert(rightPane.scrollTop === 1000, '关闭联动时滚动左栏不覆写右栏 scrollTop')
@@ -285,13 +307,104 @@ try {
 
   // 重新开启联动：滚动右栏立即同步左栏并更新活跃段
   syncEnabled = true
-  rightPane.dispatch('wheel')
+  rightPane.dispatch('wheel', { ctrlKey: false, metaKey: false })
   rightPane.scrollTop = 800
   rightPane.dispatch('scroll')
   assert(Math.abs(leftPane.scrollTop - 800) < 2, `开启联动后滚动右栏同步左栏（got ${leftPane.scrollTop}）`)
   assert(activeEvents[activeEvents.length - 1] === 8, `开启联动后右栏滚动更新活跃段（got ${activeEvents[activeEvents.length - 1]}）`)
 
+  // mousedown（Windows 原生滚动条拖拽不触发 pointerdown）与 scrollend 尾随对齐校验
+  leftPane.dispatch('mousedown')
+  leftPane.scrollTop = 1200
+  leftPane.dispatch('scroll')
+  assert(Math.abs(rightPane.scrollTop - 1200) < 2, `mousedown 拖拽左栏同步右栏（got ${rightPane.scrollTop}）`)
+  // 模拟高速惯性末帧合成器多推进 180px 且在 scrollend 时对齐
+  leftPane.scrollTop = 1380
+  leftPane.dispatch('scrollend')
+  assert(Math.abs(rightPane.scrollTop - 1380) < 2, `scrollend 尾随校准消除高速惯性漂移（got ${rightPane.scrollTop}）`)
+
   ctrl.destroy()
+
+  // 5) createPdfDualSyncScroll：不同缩放比 PDF 双栏同步、clamped/DPI 写入防回声与 scrollend 尾随对齐
+  const origMutationObserver = g.MutationObserver
+  g.MutationObserver = class {
+    observe(): void {}
+    disconnect(): void {}
+  }
+  try {
+    const makeFakePdfPane = (pageHeights: number[], clientHeight: number) => {
+      const pages: Array<{ dataset: { page: string }; offsetTop: number; offsetHeight: number }> = []
+      let y = 22
+      for (let i = 0; i < pageHeights.length; i++) {
+        pages.push({ dataset: { page: String(i + 1) }, offsetTop: y, offsetHeight: pageHeights[i] })
+        y += pageHeights[i] + 28
+      }
+      const scrollHeight = y + 400
+      const maxTop = Math.max(0, scrollHeight - clientHeight)
+      let rawTop = 0
+      let rawLeft = 0
+      const listeners = new Map<string, Set<FakeListener>>()
+      return {
+        get scrollTop() {
+          return rawTop
+        },
+        set scrollTop(v: number) {
+          // 模拟 Windows 125% DPI 取整 + 边界钳制
+          rawTop = Math.round(Math.max(0, Math.min(maxTop, v)))
+        },
+        get scrollLeft() {
+          return rawLeft
+        },
+        set scrollLeft(v: number) {
+          rawLeft = Math.round(Math.max(0, v))
+        },
+        clientHeight,
+        clientWidth: 500,
+        scrollHeight,
+        scrollWidth: 500,
+        firstElementChild: null,
+        querySelectorAll: () => pages,
+        addEventListener: (type: string, fn: FakeListener) => {
+          const set = listeners.get(type) ?? new Set<FakeListener>()
+          set.add(fn)
+          listeners.set(type, set)
+        },
+        removeEventListener: (type: string, fn: FakeListener) => {
+          listeners.get(type)?.delete(fn)
+        },
+        dispatch: (type: string, ev?: unknown) => {
+          for (const fn of listeners.get(type) ?? []) fn(ev)
+        }
+      }
+    }
+
+    const pdfLeft = makeFakePdfPane([800, 800, 800, 800, 800], 600)
+    const pdfRight = makeFakePdfPane([1200, 1200, 1200, 1200, 1200], 600)
+    const pdfCtrl = createPdfDualSyncScroll({
+      leftPane: pdfLeft as unknown as HTMLElement,
+      rightPane: pdfRight as unknown as HTMLElement
+    })
+
+    pdfLeft.dispatch('mousedown')
+    pdfLeft.scrollTop = 1656
+    pdfLeft.dispatch('scroll')
+    const syncedRight = pdfRight.scrollTop
+    assert(syncedRight > 2000 && syncedRight < 2800, `不同缩放比 PDF 左栏驱动右栏按页锚点映射（got ${syncedRight}）`)
+
+    // 右栏回声（即使带 DPI 舍入）不得反推左栏
+    pdfRight.dispatch('scroll')
+    assert(pdfLeft.scrollTop === 1656, 'PDF 右栏程序写入回声不反向覆写左栏位置')
+
+    // 高速滚动末尾由 scrollend 校准残余偏移
+    pdfLeft.scrollTop = 2484
+    pdfLeft.dispatch('scrollend')
+    assert(pdfRight.scrollTop > syncedRight + 800, `PDF scrollend 尾随校准同步至最新页位（got ${pdfRight.scrollTop}）`)
+
+    pdfCtrl.destroy()
+  } finally {
+    if (origMutationObserver === undefined) delete g.MutationObserver
+    else g.MutationObserver = origMutationObserver
+  }
 } finally {
   if (origResizeObserver === undefined) delete g.ResizeObserver
   else g.ResizeObserver = origResizeObserver

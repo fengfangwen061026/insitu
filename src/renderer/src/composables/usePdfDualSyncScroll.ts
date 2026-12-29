@@ -24,6 +24,7 @@ export interface PdfDualSyncScrollController {
 }
 
 const SCROLL_WRITE_EPSILON = 0.5
+const SCROLL_SETTLE_MS = 90
 const SCROLL_KEYS = new Set([
   'ArrowUp',
   'ArrowDown',
@@ -67,6 +68,10 @@ export function createPdfDualSyncScroll(opts: PdfDualSyncScrollOptions): PdfDual
   ]
   let layoutDirty = true
   let measureRafId: number | null = null
+  let reconcileRafId: number | null = null
+  let settleTimer: ReturnType<typeof setTimeout> | null = null
+  let activeVDriver: PaneSide | null = null
+  let activeHDriver: PaneSide | null = null
   let destroyed = false
   let lastLeftTop = leftPane.scrollTop
   let lastRightTop = rightPane.scrollTop
@@ -74,6 +79,24 @@ export function createPdfDualSyncScroll(opts: PdfDualSyncScrollOptions): PdfDual
   let lastRightX = rightPane.scrollLeft
   let observedLeftStage: Element | null = null
   let observedRightStage: Element | null = null
+
+  function snapshotScrollPositions(): void {
+    lastLeftTop = leftPane.scrollTop
+    lastRightTop = rightPane.scrollTop
+    lastLeftX = leftPane.scrollLeft
+    lastRightX = rightPane.scrollLeft
+  }
+
+  function clearReconcileTimers(): void {
+    if (reconcileRafId !== null) {
+      cancelAnimationFrame(reconcileRafId)
+      reconcileRafId = null
+    }
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer)
+      settleTimer = null
+    }
+  }
 
   function measureNow(): void {
     if (destroyed) return
@@ -97,6 +120,7 @@ export function createPdfDualSyncScroll(opts: PdfDualSyncScrollOptions): PdfDual
       rightMax
     )
     layoutDirty = false
+    snapshotScrollPositions()
   }
 
   function scheduleMeasure(): void {
@@ -111,6 +135,75 @@ export function createPdfDualSyncScroll(opts: PdfDualSyncScrollOptions): PdfDual
 
   function ensureMeasured(): void {
     if (layoutDirty) measureNow()
+  }
+
+  function writeSyncedVertical(dst: HTMLElement, dstSide: PaneSide, targetTop: number): void {
+    const prevDstTop = dst.scrollTop
+    if (Math.abs(prevDstTop - targetTop) < SCROLL_WRITE_EPSILON) return
+    vArbiter.recordProgrammaticScroll(dstSide, targetTop, undefined, prevDstTop)
+    dst.scrollTop = targetTop
+    const actualTop = dst.scrollTop
+    if (Math.abs(actualTop - targetTop) >= SCROLL_WRITE_EPSILON) {
+      vArbiter.recordProgrammaticScroll(dstSide, actualTop, undefined, prevDstTop)
+    }
+    if (dstSide === 'left') lastLeftTop = actualTop
+    else lastRightTop = actualTop
+  }
+
+  function writeSyncedHorizontal(src: HTMLElement, dst: HTMLElement, dstSide: PaneSide, srcLeft: number): void {
+    const srcMaxX = Math.max(0, src.scrollWidth - src.clientWidth)
+    const dstMaxX = Math.max(0, dst.scrollWidth - dst.clientWidth)
+    if (srcMaxX <= 0 || dstMaxX <= 0) return
+    const targetLeft = Math.max(0, Math.min(dstMaxX, (srcLeft / srcMaxX) * dstMaxX))
+    const prevDstLeft = dst.scrollLeft
+    if (Math.abs(prevDstLeft - targetLeft) < SCROLL_WRITE_EPSILON) return
+    hArbiter.recordProgrammaticScroll(dstSide, targetLeft, undefined, prevDstLeft)
+    dst.scrollLeft = targetLeft
+    const actualLeft = dst.scrollLeft
+    if (Math.abs(actualLeft - targetLeft) >= SCROLL_WRITE_EPSILON) {
+      hArbiter.recordProgrammaticScroll(dstSide, actualLeft, undefined, prevDstLeft)
+    }
+    if (dstSide === 'left') lastLeftX = actualLeft
+    else lastRightX = actualLeft
+  }
+
+  function reconcileFromDriver(): void {
+    if (destroyed) return
+    if (activeVDriver) {
+      const side = activeVDriver
+      const src = side === 'left' ? leftPane : rightPane
+      const dst = side === 'left' ? rightPane : leftPane
+      const dstSide: PaneSide = side === 'left' ? 'right' : 'left'
+      ensureMeasured()
+      const srcTop = src.scrollTop
+      if (side === 'left') lastLeftTop = srcTop
+      else lastRightTop = srcTop
+      writeSyncedVertical(dst, dstSide, mapScrollPosition(controlPoints, side, srcTop))
+    }
+    if (activeHDriver && isHorizontalSyncEnabled?.()) {
+      const side = activeHDriver
+      const src = side === 'left' ? leftPane : rightPane
+      const dst = side === 'left' ? rightPane : leftPane
+      const dstSide: PaneSide = side === 'left' ? 'right' : 'left'
+      const srcLeft = src.scrollLeft
+      if (side === 'left') lastLeftX = srcLeft
+      else lastRightX = srcLeft
+      writeSyncedHorizontal(src, dst, dstSide, srcLeft)
+    }
+  }
+
+  function scheduleReconcile(): void {
+    if (reconcileRafId === null) {
+      reconcileRafId = requestAnimationFrame(() => {
+        reconcileRafId = null
+        reconcileFromDriver()
+      })
+    }
+    if (settleTimer !== null) clearTimeout(settleTimer)
+    settleTimer = setTimeout(() => {
+      settleTimer = null
+      reconcileFromDriver()
+    }, SCROLL_SETTLE_MS)
   }
 
   function handleScroll(side: PaneSide): void {
@@ -133,49 +226,58 @@ export function createPdfDualSyncScroll(opts: PdfDualSyncScrollOptions): PdfDual
 
     const verticalChanged = Math.abs(srcTop - prevTop) >= SCROLL_WRITE_EPSILON
     const horizontalChanged = Math.abs(srcLeft - prevLeft) >= SCROLL_WRITE_EPSILON
+    let synced = false
 
     if (verticalChanged && vArbiter.shouldSyncFrom(side, srcTop)) {
+      activeVDriver = side
       ensureMeasured()
-      const targetTop = mapScrollPosition(controlPoints, side, srcTop)
-      if (Math.abs(dst.scrollTop - targetTop) >= SCROLL_WRITE_EPSILON) {
-        vArbiter.recordProgrammaticScroll(dstSide, targetTop)
-        dst.scrollTop = targetTop
-        if (dstSide === 'left') lastLeftTop = targetTop
-        else lastRightTop = targetTop
-      }
+      writeSyncedVertical(dst, dstSide, mapScrollPosition(controlPoints, side, srcTop))
+      synced = true
     }
 
     if (horizontalChanged && isHorizontalSyncEnabled?.() && hArbiter.shouldSyncFrom(side, srcLeft)) {
-      const srcMaxX = Math.max(0, src.scrollWidth - src.clientWidth)
-      const dstMaxX = Math.max(0, dst.scrollWidth - dst.clientWidth)
-      if (srcMaxX > 0 && dstMaxX > 0) {
-        const targetLeft = Math.max(0, Math.min(dstMaxX, (srcLeft / srcMaxX) * dstMaxX))
-        if (Math.abs(dst.scrollLeft - targetLeft) >= SCROLL_WRITE_EPSILON) {
-          hArbiter.recordProgrammaticScroll(dstSide, targetLeft)
-          dst.scrollLeft = targetLeft
-          if (dstSide === 'left') lastLeftX = targetLeft
-          else lastRightX = targetLeft
-        }
-      }
+      activeHDriver = side
+      writeSyncedHorizontal(src, dst, dstSide, srcLeft)
+      synced = true
     }
+
+    if (synced) scheduleReconcile()
   }
 
   function suppressSync(durationMs = 260): void {
+    clearReconcileTimers()
+    activeVDriver = null
+    activeHDriver = null
     vArbiter.suppressAll(durationMs)
     hArbiter.suppressAll(durationMs)
-    lastLeftTop = leftPane.scrollTop
-    lastRightTop = rightPane.scrollTop
-    lastLeftX = leftPane.scrollLeft
-    lastRightX = rightPane.scrollLeft
+    snapshotScrollPositions()
   }
 
   const onLeftIntent = (): void => {
+    if (activeVDriver === 'right' || activeHDriver === 'right') {
+      clearReconcileTimers()
+      if (activeVDriver === 'right') activeVDriver = null
+      if (activeHDriver === 'right') activeHDriver = null
+    }
     vArbiter.markUserIntent('left')
     hArbiter.markUserIntent('left')
   }
   const onRightIntent = (): void => {
+    if (activeVDriver === 'left' || activeHDriver === 'left') {
+      clearReconcileTimers()
+      if (activeVDriver === 'left') activeVDriver = null
+      if (activeHDriver === 'left') activeHDriver = null
+    }
     vArbiter.markUserIntent('right')
     hArbiter.markUserIntent('right')
+  }
+  const onLeftWheel = (e: WheelEvent): void => {
+    if (e.ctrlKey || e.metaKey) return
+    onLeftIntent()
+  }
+  const onRightWheel = (e: WheelEvent): void => {
+    if (e.ctrlKey || e.metaKey) return
+    onRightIntent()
   }
   const onLeftKeyDown = (e: KeyboardEvent): void => {
     if (SCROLL_KEYS.has(e.key)) onLeftIntent()
@@ -185,19 +287,29 @@ export function createPdfDualSyncScroll(opts: PdfDualSyncScrollOptions): PdfDual
   }
   const onLeftScroll = (): void => handleScroll('left')
   const onRightScroll = (): void => handleScroll('right')
+  const onLeftScrollEnd = (): void => {
+    if (activeVDriver === 'left' || activeHDriver === 'left') reconcileFromDriver()
+  }
+  const onRightScrollEnd = (): void => {
+    if (activeVDriver === 'right' || activeHDriver === 'right') reconcileFromDriver()
+  }
 
   const passive: AddEventListenerOptions = { passive: true }
-  leftPane.addEventListener('wheel', onLeftIntent, passive)
+  leftPane.addEventListener('wheel', onLeftWheel, passive)
+  leftPane.addEventListener('mousedown', onLeftIntent, passive)
   leftPane.addEventListener('pointerdown', onLeftIntent, passive)
   leftPane.addEventListener('touchstart', onLeftIntent, passive)
   leftPane.addEventListener('keydown', onLeftKeyDown, passive)
   leftPane.addEventListener('scroll', onLeftScroll, passive)
+  leftPane.addEventListener('scrollend', onLeftScrollEnd, passive)
 
-  rightPane.addEventListener('wheel', onRightIntent, passive)
+  rightPane.addEventListener('wheel', onRightWheel, passive)
+  rightPane.addEventListener('mousedown', onRightIntent, passive)
   rightPane.addEventListener('pointerdown', onRightIntent, passive)
   rightPane.addEventListener('touchstart', onRightIntent, passive)
   rightPane.addEventListener('keydown', onRightKeyDown, passive)
   rightPane.addEventListener('scroll', onRightScroll, passive)
+  rightPane.addEventListener('scrollend', onRightScrollEnd, passive)
 
   const resizeObs = new ResizeObserver(() => {
     scheduleMeasure()
@@ -236,20 +348,25 @@ export function createPdfDualSyncScroll(opts: PdfDualSyncScrollOptions): PdfDual
       cancelAnimationFrame(measureRafId)
       measureRafId = null
     }
+    clearReconcileTimers()
     mutationObs.disconnect()
     resizeObs.disconnect()
 
-    leftPane.removeEventListener('wheel', onLeftIntent)
+    leftPane.removeEventListener('wheel', onLeftWheel)
+    leftPane.removeEventListener('mousedown', onLeftIntent)
     leftPane.removeEventListener('pointerdown', onLeftIntent)
     leftPane.removeEventListener('touchstart', onLeftIntent)
     leftPane.removeEventListener('keydown', onLeftKeyDown)
     leftPane.removeEventListener('scroll', onLeftScroll)
+    leftPane.removeEventListener('scrollend', onLeftScrollEnd)
 
-    rightPane.removeEventListener('wheel', onRightIntent)
+    rightPane.removeEventListener('wheel', onRightWheel)
+    rightPane.removeEventListener('mousedown', onRightIntent)
     rightPane.removeEventListener('pointerdown', onRightIntent)
     rightPane.removeEventListener('touchstart', onRightIntent)
     rightPane.removeEventListener('keydown', onRightKeyDown)
     rightPane.removeEventListener('scroll', onRightScroll)
+    rightPane.removeEventListener('scrollend', onRightScrollEnd)
   }
 
   return {
