@@ -53,7 +53,7 @@ Named after the academic Latin phrase *in situ* ("in its original place"), Insit
 
 ## Screenshots
 
-Real captures of **Insitu v0.4.0** across all three unified warm-brown paper themes (**Xuan Paper `#8B4A2B`**, **Parchment `#8B4A2B`**, and **Ink Night `#CF9168`**) running on *3D Gaussian Splatting (SIGGRAPH 2023)*:
+Real captures of **Insitu (`v1.0.3` unified warm-brown paper UI)** across all three themes (**Xuan Paper `#8B4A2B`**, **Parchment `#8B4A2B`**, and **Ink Night `#CF9168`**) running on *3D Gaussian Splatting (SIGGRAPH 2023)*:
 
 <p align="center">
   <img src="docs/screenshots/dual-pane-paper.webp" width="100%" alt="Insitu Xuan Paper theme dual-pane in-situ PDF translation on 3D Gaussian Splatting page 1" />
@@ -89,11 +89,11 @@ Real captures of **Insitu v0.4.0** across all three unified warm-brown paper the
 - **Built-in conversion & zero-Python 3-OS OCR**:
   - Office, rich-text, spreadsheet, and image files convert automatically into layout-preserving PDFs via built-in parsers and Electron headless printing, with magic-byte sniffing to recover misnamed extensions.
   - `MD` / `TXT` automatically merges tiny fragments and splits oversized blocks along sentence boundaries; `EPUB` extracts chapters strictly in OPF `spine` order.
-  - `PDF` extracts coordinates, font sizes, bold weights, and layout roles (including vector table cell locking) while skipping math formulas, page numbers, and running headers/footers. Scanned pages and embedded diagram labels use zero-Python OS-native OCR (**macOS** native Swift **Vision OCR**, **Windows 10/11** native **WinRT OCR**, and **Linux** / fallback **Tesseract + Poppler**).
-- **Resilient translation pipeline**: Builds the full-document profile and glossary first, batches in-figure short labels per page, then translates body paragraphs with live local persistence, automatic retry on transient failures, checkpoint resume, single-paragraph retranslation, and PDF layout rebuild.
+  - `PDF` extracts coordinates, font sizes, bold weights, and layout roles (including vector table cell locking) while skipping math formulas, page numbers, and running headers/footers. Scanned pages and embedded diagram labels use zero-Python OS-native OCR (**macOS** native Swift **Vision OCR**, **Windows 10/11** native **WinRT OCR**, and **Linux** / fallback **Tesseract + Poppler**), paired with conservative scan auto-deskew and manual page rotation.
+- **Resilient translation & caching pipeline**: Builds the full-document profile and glossary first, batches in-figure short labels per page, then translates body paragraphs with live local persistence; `v1.0.3` adds prompt-prefix & local lookup caching, automatic retry on transient failures, checkpoint resume, single-paragraph retranslation, and PDF layout rebuild.
 
 ### 2. In-Situ PDF Typesetting & Dual-Pane Study
-- **Three PDF view modes**: Default **side-by-side dual pane** (original PDF left, in-situ translation right) with proportional synchronized scrolling and click-to-highlight linkage, plus one-click toggle to single-pane in-situ or original PDF.
+- **Three PDF view modes & crisp smooth interaction**: Default **side-by-side dual pane** (original PDF left, in-situ translation right) with one-click toggle to single-pane in-situ or original PDF; `v1.0.3` adds zero-lag zoom, hardened fast dual-pane scroll sync, Windows HiDPI PDF supersampling, and click-to-highlight linkage.
 - **Six-level adaptive in-situ typesetter**: Combines real Canvas 2D text width measurement and same-page obstacle detection, stepping cleanly through `fit → tight line-height → shrink font → expand down → expand right → min floor` to eliminate overlaps and awkward line breaks.
 - **Local canvas background sampling**: Samples 32 perimeter RGBA pixels outside each English box with quantized mode clustering to ignore ink strokes and borders, restoring tinted cards, colored heatmap cells, and dark figure banners with automatic high-contrast text ink.
 - **Dual-pane reading for flowing documents**: Side-by-side layout with smooth paragraph-anchor sync scrolling, **sentence-level linked highlighting** (gracefully falling back to paragraph level when per-sentence spans are absent), hover retranslation, and persisted reading position.
@@ -144,7 +144,7 @@ Core logic is implemented in TypeScript with native prebuilt installers across a
 
 ### 1. Download Prebuilt Installers (Recommended)
 
-Download the latest release for your OS and CPU architecture from **[GitHub Releases](https://github.com/fengfangwen061026/insitu/releases/latest)** or the **[official download page](https://fengfuwan.com/en/products/insitu/#download)** (accompanied by `SHA256SUMS.txt`):
+Download the latest official release (`v1.0.3`) for your OS and CPU architecture from **[GitHub Releases](https://github.com/fengfuwan/insitu/releases/latest)** or the **[official download page](https://fengfuwan.com/en/products/insitu/#download)** (accompanied by `SHA256SUMS.txt`):
 
 | Platform & Architecture | Installer Filename |
 | :--- | :--- |
