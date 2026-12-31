@@ -119,7 +119,7 @@ export function describeKeyStorageMechanism(os: PlatformOS): {
     return {
       secureLabel: 'macOS 系统钥匙串加密',
       fallbackWarning:
-        '为避免更新时反复提示输入系统密码，API Key 已保存在仅当前用户可读的本机安全文件中。',
+        '当前未签名构建为避免更新时反复提示输入系统密码，API Key 暂以明文保存在仅当前用户可读（0600 权限）的本机文件中（未启用钥匙串加密）。',
       keyReentryNotice:
         '当前版本的密钥存储方式已更新，请重新填写一次 API Key 并保存。'
     }
@@ -127,7 +127,8 @@ export function describeKeyStorageMechanism(os: PlatformOS): {
   if (os === 'win32') {
     return {
       secureLabel: 'Windows 系统凭据加密',
-      fallbackWarning: '当前系统加密存储暂不可用，API Key 暂保存在仅当前用户可读的本机文件中。',
+      fallbackWarning:
+        '当前系统加密存储暂不可用，API Key 暂以明文保存在仅当前用户可读（0600 权限）的本机文件中（未启用系统凭据加密）。',
       keyReentryNotice:
         '当前无法读取此前保存的 API Key，请重新填写一次并保存。'
     }
@@ -135,7 +136,7 @@ export function describeKeyStorageMechanism(os: PlatformOS): {
   return {
     secureLabel: '系统密钥环加密',
     fallbackWarning:
-      '当前桌面环境未启用系统密钥环，API Key 暂保存在仅当前用户可读的本机文件中。',
+      '当前桌面环境未启用系统密钥环，API Key 暂以明文保存在仅当前用户可读（0600 权限）的本机文件中（未启用系统密钥环加密）。',
     keyReentryNotice:
       '当前无法读取此前保存的 API Key，请重新填写一次并保存。'
   }

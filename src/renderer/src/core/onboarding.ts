@@ -6,11 +6,14 @@ import {
   formatReaderZoomHint,
   type PlatformOS
 } from '@shared/platform'
+import { LLM_PROVIDER_PRESETS } from './settings'
 
 export const ONBOARDING_VERSION = 3
 export const WHATS_NEW_VERSION = 2
-export const ONBOARDING_STORAGE_KEY = 'bilingual-reader:onboarding:v1'
-export const ONBOARDING_STATE_STORAGE_KEY = 'bilingual-reader:onboarding-state:v2'
+export const ONBOARDING_STORAGE_KEY = 'insitu:onboarding:v1'
+export const ONBOARDING_STATE_STORAGE_KEY = 'insitu:onboarding-state:v2'
+export const LEGACY_ONBOARDING_STORAGE_KEY = 'bilingual-reader:onboarding:v1'
+export const LEGACY_ONBOARDING_STATE_STORAGE_KEY = 'bilingual-reader:onboarding-state:v2'
 
 export type OnboardingView = 'shelf' | 'reader' | 'vocab' | 'settings'
 export type TourMode = 'main' | 'reader'
@@ -507,7 +510,7 @@ export function buildOnboardingSteps(os: PlatformOS = 'darwin'): OnboardingStep[
         {
           icon: 'sliders',
           title: '随时切换自定义 API 与本地模型',
-          detail: `内置 6 家常用接口预设并支持本地 Ollama（密钥仅存本机，优先启用${keyStorage.secureLabel}）`
+          detail: `内置 ${LLM_PROVIDER_PRESETS.length} 家常用接口预设（含本地 Ollama / LM Studio；密钥仅存本机，优先启用${keyStorage.secureLabel}）`
         }
       ]
     }

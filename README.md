@@ -213,14 +213,14 @@ PDF 原位译文排版 · 全篇预读术语定位 · 语境化查词与单词�
 
 | 平台 | 默认数据目录 |
 | :--- | :--- |
-| **macOS** | `~/Library/Application Support/bilingual-reader/` |
-| **Windows** | `%APPDATA%\bilingual-reader\` |
-| **Linux** | `~/.config/bilingual-reader/` |
+| **macOS** | `~/Library/Application Support/insitu/` |
+| **Windows** | `%APPDATA%\insitu\` |
+| **Linux** | `~/.config/insitu/` |
 
 目录内文件说明：
 
 ```text
-bilingual-reader/
+insitu/
 ├── settings.json                       # LLM 配置与加密后的 API Key
 └── data/
     ├── docs/{docId}.json               # 文档元数据、文档定位与术语表、双语段落对与阅读进度

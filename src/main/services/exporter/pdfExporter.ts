@@ -159,7 +159,7 @@ export function buildPdfHtml(
 
 async function renderHtmlToPdfDefault(html: string, outputPdfPath: string): Promise<boolean> {
   if (typeof BrowserWindow !== 'function' || (typeof app?.isReady === 'function' && !app.isReady())) return false
-  const tmpDir = mkdtempSync(join(tmpdir(), 'bilingual-reader-export-'))
+  const tmpDir = mkdtempSync(join(tmpdir(), 'insitu-export-'))
   const htmlPath = join(tmpDir, 'document.html')
   writeFileSync(htmlPath, html, 'utf8')
   let win: BrowserWindow | null = null

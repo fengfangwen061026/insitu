@@ -86,7 +86,15 @@ try {
   assert(pageIds.has(DEFAULT_SETTINGS_PAGE), 'default settings page is registered')
   assert(pageIds.has('reading'), 'reading settings subpage is registered')
 
-  assert(LLM_PROVIDER_PRESETS.length >= 4, 'defines quick LLM provider presets')
+  assert(LLM_PROVIDER_PRESETS.length === 9, 'defines 9 quick LLM provider presets')
+  const presetIds = new Set(LLM_PROVIDER_PRESETS.map((p) => p.id))
+  assert(
+    presetIds.size === LLM_PROVIDER_PRESETS.length &&
+      presetIds.has('kimi') &&
+      presetIds.has('qwen') &&
+      presetIds.has('lmstudio'),
+    'provider presets include unique kimi, qwen and lmstudio entries'
+  )
   for (const preset of LLM_PROVIDER_PRESETS) {
     assert(
       preset.label.trim().length > 0 &&
@@ -154,6 +162,7 @@ try {
   assert(readyBadge.text === '已就绪' && readyBadge.tone === 'ok', 'LLM badge reports ready state')
   assert(isLocalLlmBaseUrl('http://localhost:11434/v1'), 'localhost LLM endpoint is local')
   assert(isLocalLlmBaseUrl('http://127.0.0.1:11434/v1'), 'IPv4 loopback LLM endpoint is local')
+  assert(isLocalLlmBaseUrl('http://127.0.0.1:1234/v1') === true, 'LM Studio local endpoint is local')
   assert(isLocalLlmBaseUrl('http://[::1]:11434/v1'), 'IPv6 loopback LLM endpoint is local')
   assert(!isLocalLlmBaseUrl('https://api.example.com/v1'), 'remote LLM endpoint is not local')
   assert(

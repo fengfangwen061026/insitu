@@ -957,7 +957,7 @@ async function fetchReleaseFromMirrors(
     try {
       const mirrorResponse = await httpFetch(
         `${mirrorBaseUrl}/latest.json`,
-        { headers: { 'User-Agent': `bilingual-reader/${version}` } },
+        { headers: { 'User-Agent': `insitu/${version}` } },
         CHECK_TIMEOUT_MS,
         (rawUrl) => isSafeMirrorUrl(rawUrl, mirrorBaseUrl)
       )
@@ -994,7 +994,7 @@ async function fetchReleaseFromGitHub(
     {
       headers: {
         Accept: 'application/vnd.github+json',
-        'User-Agent': `bilingual-reader/${version}`,
+        'User-Agent': `insitu/${version}`,
         'X-GitHub-Api-Version': '2022-11-28'
       }
     },
@@ -1462,7 +1462,7 @@ async function runDownload(release: UpdateReleaseInfo, source: 'silent' | 'manua
   activeDownloadController = controller
   const asset = release.asset
   const { version, canSelfUpdate } = state.build
-  const requestInit: RequestInit = { headers: { 'User-Agent': `bilingual-reader/${version}` } }
+  const requestInit: RequestInit = { headers: { 'User-Agent': `insitu/${version}` } }
   const finalPath = resolveDownloadTargetPath(release.tagName, asset.name, canSelfUpdate)
   const partPath = `${finalPath}.part`
   const downloadTimeoutMs = source === 'silent' ? SILENT_DOWNLOAD_TIMEOUT_MS : MANUAL_DOWNLOAD_TIMEOUT_MS
@@ -1910,7 +1910,7 @@ function preparePlatformInstallerLaunch(
     }
   }
 
-  const workDir = join(tmpdir(), `bilingual-reader-update-${randomUUID()}`)
+  const workDir = join(tmpdir(), `insitu-update-${randomUUID()}`)
   mkdirSync(workDir, { recursive: true })
 
   try {

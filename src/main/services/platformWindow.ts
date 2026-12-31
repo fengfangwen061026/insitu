@@ -16,7 +16,7 @@ import {
   type WindowZoomAction
 } from '@shared/platform'
 
-export const APP_USER_MODEL_ID = 'com.bilingual-reader.app'
+export const APP_USER_MODEL_ID = 'com.insitu.app'
 // 比 52px .app-header 低 1px，避免遮挡顶栏底部 1px 分割线
 export const TITLEBAR_OVERLAY_HEIGHT = 51
 

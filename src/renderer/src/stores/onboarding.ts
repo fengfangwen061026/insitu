@@ -4,6 +4,8 @@ import {
   buildReaderTourSteps,
   buildShortcutGroups,
   buildWhatsNewItems,
+  LEGACY_ONBOARDING_STATE_STORAGE_KEY,
+  LEGACY_ONBOARDING_STORAGE_KEY,
   normalizePersistedOnboardingState,
   ONBOARDING_STATE_STORAGE_KEY,
   ONBOARDING_STORAGE_KEY,
@@ -22,6 +24,7 @@ import { type SettingsPageId } from '@renderer/core/settings'
 import { assistantState, commercialState, openAuthModal, openSettingsPage, store, ui } from '@renderer/stores/app'
 import { prefs } from '@renderer/stores/preferences'
 import { platform } from '@renderer/utils/platform'
+import { readMigratedLocalStorage } from '@renderer/utils/localStorage'
 
 export const platformOnboardingSteps: OnboardingStep[] = buildOnboardingSteps(platform.os)
 export const platformReaderTourSteps: OnboardingStep[] = buildReaderTourSteps(platform.os)
@@ -38,8 +41,13 @@ interface TourSnapshot {
 
 function readPersistedState(): PersistedOnboardingState {
   try {
-    const legacyRaw = Number(window.localStorage.getItem(ONBOARDING_STORAGE_KEY) ?? 0)
-    const rawText = window.localStorage.getItem(ONBOARDING_STATE_STORAGE_KEY)
+    const legacyRaw = Number(
+      readMigratedLocalStorage(ONBOARDING_STORAGE_KEY, LEGACY_ONBOARDING_STORAGE_KEY) ?? 0
+    )
+    const rawText = readMigratedLocalStorage(
+      ONBOARDING_STATE_STORAGE_KEY,
+      LEGACY_ONBOARDING_STATE_STORAGE_KEY
+    )
     const parsed = rawText ? (JSON.parse(rawText) as unknown) : null
     return normalizePersistedOnboardingState(parsed, legacyRaw)
   } catch {

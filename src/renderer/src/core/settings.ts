@@ -79,10 +79,28 @@ export const LLM_PROVIDER_PRESETS: readonly LlmProviderPreset[] = [
     model: 'glm-4-flash'
   },
   {
+    id: 'kimi',
+    label: 'Kimi',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'kimi-k3.2-flash'
+  },
+  {
+    id: 'qwen',
+    label: '通义千问 (Qwen)',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus'
+  },
+  {
     id: 'ollama',
     label: 'Ollama 本地',
     baseUrl: 'http://127.0.0.1:11434/v1',
     model: 'qwen2.5:7b'
+  },
+  {
+    id: 'lmstudio',
+    label: 'LM Studio 本地',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    model: 'local-model'
   }
 ]
 

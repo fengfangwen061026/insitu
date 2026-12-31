@@ -36,7 +36,7 @@ if (targets.length === 0) {
   process.exit(1)
 }
 
-const bundleOutDir = mkdtempSync(join(tmpdir(), 'bilingual-reader-smoke-'))
+const bundleOutDir = mkdtempSync(join(tmpdir(), 'insitu-smoke-'))
 try {
   // 直接调用 esbuild Node API，避免 Windows Node 22 下 execFileSync 执行 .cmd 报 EINVAL
   await build({

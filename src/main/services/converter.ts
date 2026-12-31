@@ -132,7 +132,7 @@ async function renderHtmlToPdfDefault(html: string, outputPdfPath: string): Prom
   if (typeof BrowserWindow !== 'function') return false
   if (typeof app?.isReady === 'function' && !app.isReady()) return false
 
-  const tmpDir = mkdtempSync(join(tmpdir(), 'bilingual-reader-htmlpdf-'))
+  const tmpDir = mkdtempSync(join(tmpdir(), 'insitu-htmlpdf-'))
   const htmlPath = join(tmpDir, 'document.html')
 
   let win: BrowserWindow | null = null

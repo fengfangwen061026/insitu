@@ -157,7 +157,7 @@ assert(
   'song preset falls back cleanly to Microsoft YaHei on stock Windows without SimSun'
 )
 assert(
-  buildCustomFontPreviewFamily('f1234abcd').includes('BilingualReaderCustom-f1234abcd'),
+  buildCustomFontPreviewFamily('f1234abcd').includes('InsituCustom-f1234abcd'),
   'preview family uses deterministic custom font CSS family name'
 )
 assert(
@@ -226,7 +226,7 @@ assert(deriveFallbackFontName('/tmp/LXGW_WenKai-Screen.woff2') === 'LXGW WenKai 
 
 /* ============ 3. 主进程自定义字体导入、去重、读取与删除 ============ */
 
-const tempRoot = mkdtempSync(join(tmpdir(), 'bilingual-reader-fonts-smoke-'))
+const tempRoot = mkdtempSync(join(tmpdir(), 'insitu-fonts-smoke-'))
 const prevUserData = process.env.READER_TEST_USER_DATA
 process.env.READER_TEST_USER_DATA = join(tempRoot, 'userData')
 

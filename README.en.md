@@ -214,12 +214,12 @@ All user files stay locally inside Electron's `userData` directory in transparen
 
 | OS | Default Data Directory |
 | :--- | :--- |
-| **macOS** | `~/Library/Application Support/bilingual-reader/` |
-| **Windows** | `%APPDATA%\bilingual-reader\` |
-| **Linux** | `~/.config/bilingual-reader/` |
+| **macOS** | `~/Library/Application Support/insitu/` |
+| **Windows** | `%APPDATA%\insitu\` |
+| **Linux** | `~/.config/insitu/` |
 
 ```text
-bilingual-reader/
+insitu/
 ├── settings.json                       # LLM configuration & encrypted API keys
 └── data/
     ├── docs/{docId}.json               # Document metadata, profile & glossary, bilingual pairs, progress

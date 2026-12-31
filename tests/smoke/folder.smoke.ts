@@ -24,7 +24,7 @@ const assertThrows = (fn: () => unknown, pattern: RegExp, msg: string): void => 
   assert(false, `${msg} (expected error)`)
 }
 
-const testUserData = mkdtempSync(join(tmpdir(), 'bilingual-reader-folder-smoke-'))
+const testUserData = mkdtempSync(join(tmpdir(), 'insitu-folder-smoke-'))
 process.env.READER_TEST_USER_DATA = testUserData
 
 // 0. 预置上次异常退出残留的 running 文档，校验首次启动自动暂停与 docs-index.json 增量维护

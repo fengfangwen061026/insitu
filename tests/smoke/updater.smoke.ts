@@ -42,20 +42,20 @@ const assert = (cond: boolean, msg: string): void => {
 }
 
 // 1. GitHub 仓库标识解析
-assert(parseGitHubRepo('alice/bilingual-reader') === 'alice/bilingual-reader', 'parses owner/repo slug')
+assert(parseGitHubRepo('alice/insitu') === 'alice/insitu', 'parses owner/repo slug')
 assert(
-  parseGitHubRepo('https://github.com/alice/bilingual-reader.git') === 'alice/bilingual-reader',
+  parseGitHubRepo('https://github.com/alice/insitu.git') === 'alice/insitu',
   'parses HTTPS GitHub repo URL'
 )
 assert(
-  parseGitHubRepo('git+https://github.com/alice/bilingual-reader/releases') === 'alice/bilingual-reader',
+  parseGitHubRepo('git+https://github.com/alice/insitu/releases') === 'alice/insitu',
   'parses git+https URL with extra path'
 )
 assert(
-  parseGitHubRepo('git@github.com:alice/bilingual-reader.git') === 'alice/bilingual-reader',
+  parseGitHubRepo('git@github.com:alice/insitu.git') === 'alice/insitu',
   'parses SSH GitHub URL'
 )
-assert(parseGitHubRepo('https://example.com/alice/bilingual-reader') === null, 'rejects non-GitHub host')
+assert(parseGitHubRepo('https://example.com/alice/insitu') === null, 'rejects non-GitHub host')
 assert(parseGitHubRepo('../evil/repo') === null, 'rejects path traversal repo')
 assert(parseGitHubRepo('') === null, 'rejects empty repo')
 
@@ -86,16 +86,16 @@ assert(
 
 // 3. URL 安全白名单校验
 assert(
-  isSafeGitHubUrl('https://github.com/alice/bilingual-reader/releases/tag/v0.2.0'),
+  isSafeGitHubUrl('https://github.com/alice/insitu/releases/tag/v0.2.0'),
   'allows github.com HTTPS release URL'
 )
 assert(
   isSafeGitHubUrl('https://objects.githubusercontent.com/github-production-release-asset/123'),
   'allows githubusercontent.com HTTPS asset redirect URL'
 )
-assert(!isSafeGitHubUrl('http://github.com/alice/bilingual-reader/releases/tag/v0.2.0'), 'rejects non-HTTPS URL')
+assert(!isSafeGitHubUrl('http://github.com/alice/insitu/releases/tag/v0.2.0'), 'rejects non-HTTPS URL')
 assert(!isSafeGitHubUrl('https://evil.example.com/app.dmg'), 'rejects third-party host')
-assert(!isSafeGitHubUrl('https://user:pass@github.com/alice/bilingual-reader'), 'rejects embedded credentials')
+assert(!isSafeGitHubUrl('https://user:pass@github.com/alice/insitu'), 'rejects embedded credentials')
 
 assert(normalizeMirrorBaseUrl(` ${mirrorBaseUrl}/// `) === mirrorBaseUrl, 'normalizes mirror URL and trailing slashes')
 assert(normalizeMirrorBaseUrl('https://downloads.example.com/') === 'https://downloads.example.com', 'allows origin root')
@@ -141,27 +141,27 @@ assert(!isNewerVersion('not-a-semver', '0.1.0'), 'invalid remote version returns
 const sampleAssets = [
   {
     name: 'insitu-0.2.0-mac-arm64.dmg.blockmap',
-    browser_download_url: 'https://github.com/alice/bilingual-reader/releases/download/v0.2.0/insitu-0.2.0-mac-arm64.dmg.blockmap',
+    browser_download_url: 'https://github.com/alice/insitu/releases/download/v0.2.0/insitu-0.2.0-mac-arm64.dmg.blockmap',
     size: 1024
   },
   {
     name: 'insitu-0.2.0-mac-arm64.dmg',
-    browser_download_url: 'https://github.com/alice/bilingual-reader/releases/download/v0.2.0/insitu-0.2.0-mac-arm64.dmg',
+    browser_download_url: 'https://github.com/alice/insitu/releases/download/v0.2.0/insitu-0.2.0-mac-arm64.dmg',
     size: 98_000_000
   },
   {
     name: 'insitu-0.2.0-mac-x64.dmg',
-    browser_download_url: 'https://github.com/alice/bilingual-reader/releases/download/v0.2.0/insitu-0.2.0-mac-x64.dmg',
+    browser_download_url: 'https://github.com/alice/insitu/releases/download/v0.2.0/insitu-0.2.0-mac-x64.dmg',
     size: 102_000_000
   },
   {
     name: 'insitu-0.2.0-win-x64.exe',
-    browser_download_url: 'https://github.com/alice/bilingual-reader/releases/download/v0.2.0/insitu-0.2.0-win-x64.exe',
+    browser_download_url: 'https://github.com/alice/insitu/releases/download/v0.2.0/insitu-0.2.0-win-x64.exe',
     size: 85_000_000
   },
   {
     name: 'insitu-0.2.0-linux-x86_64.AppImage',
-    browser_download_url: 'https://github.com/alice/bilingual-reader/releases/download/v0.2.0/insitu-0.2.0-linux-x86_64.AppImage',
+    browser_download_url: 'https://github.com/alice/insitu/releases/download/v0.2.0/insitu-0.2.0-linux-x86_64.AppImage',
     size: 95_000_000
   }
 ]
@@ -217,16 +217,16 @@ const winEnv = {
   'ProgramFiles(x86)': 'C:\\Program Files (x86)'
 }
 assert(
-  resolveWindowsInstallScope('C:\\Users\\Alice\\AppData\\Local\\Programs\\bilingual-reader\\原页.exe', winEnv) ===
+  resolveWindowsInstallScope('C:\\Users\\Alice\\AppData\\Local\\Programs\\insitu\\原页.exe', winEnv) ===
     '/currentuser',
   'detects per-user Windows install under LOCALAPPDATA'
 )
 assert(
-  resolveWindowsInstallScope('C:\\Program Files\\bilingual-reader\\原页.exe', winEnv) === '/allusers',
+  resolveWindowsInstallScope('C:\\Program Files\\insitu\\原页.exe', winEnv) === '/allusers',
   'detects per-machine Windows install under Program Files'
 )
 assert(
-  resolveWindowsInstallScope('D:\\Apps\\bilingual-reader\\原页.exe', winEnv) === '',
+  resolveWindowsInstallScope('D:\\Apps\\insitu\\原页.exe', winEnv) === '',
   'leaves custom-drive Windows install scope for NSIS registry detection'
 )
 assert(
@@ -282,8 +282,8 @@ try {
         : `insitu-9.9.9-linux-${process.arch}.AppImage`
   const websiteAssetName = currentAssetName.replace('9.9.9', '9.10.0')
 
-  const githubApiUrl = 'https://api.github.com/repos/alice/bilingual-reader/releases/latest'
-  const githubAssetUrl = `https://github.com/alice/bilingual-reader/releases/download/v9.9.9/${currentAssetName}`
+  const githubApiUrl = 'https://api.github.com/repos/alice/insitu/releases/latest'
+  const githubAssetUrl = `https://github.com/alice/insitu/releases/download/v9.9.9/${currentAssetName}`
 
   const mirrorManifestUrl = `${mirrorBaseUrl}/latest.json`
   const mirrorAssetUrl = `${mirrorBaseUrl}/v9.10.0/${websiteAssetName}`
@@ -335,7 +335,7 @@ try {
         return Response.json({
           tag_name: 'v0.0.1',
           name: '原页 v0.0.1',
-          html_url: 'https://github.com/alice/bilingual-reader/releases/tag/v0.0.1',
+          html_url: 'https://github.com/alice/insitu/releases/tag/v0.0.1',
           published_at: '2026-12-19T00:00:00Z',
           body: 'Current release',
           draft: false,
@@ -346,7 +346,7 @@ try {
       return Response.json({
         tag_name: 'v9.9.9',
         name: '原页 v9.9.9',
-        html_url: 'https://github.com/alice/bilingual-reader/releases/tag/v9.9.9',
+        html_url: 'https://github.com/alice/insitu/releases/tag/v9.9.9',
         published_at: '2026-12-19T00:00:00Z',
         body: 'GitHub release',
         draft: false,
@@ -412,8 +412,8 @@ try {
   delete process.env.READER_UPDATE_SILENT_MIRROR_URL
   delete process.env.READER_WEBSITE_URL
   process.env.READER_UPDATE_CHANNEL = 'github'
-  process.env.READER_GITHUB_REPO = 'alice/bilingual-reader'
-  writeFileSync(buildInfoPath, JSON.stringify({ version: '0.0.1', updateChannel: 'github', githubRepo: 'alice/bilingual-reader' }))
+  process.env.READER_GITHUB_REPO = 'alice/insitu'
+  writeFileSync(buildInfoPath, JSON.stringify({ version: '0.0.1', updateChannel: 'github', githubRepo: 'alice/insitu' }))
   saveSettings({ autoUpdateMode: 'manual' })
   syncAutoUpdateMode('manual')
 
@@ -465,7 +465,7 @@ try {
       fallbackMirrorBaseUrl,
       silentMirrorBaseUrl,
       websiteUrl,
-      githubRepo: 'alice/bilingual-reader' // 即使存在也不得使用
+      githubRepo: 'alice/insitu' // 即使存在也不得使用
     })
   )
 
@@ -540,7 +540,7 @@ try {
       fallbackMirrorBaseUrl,
       silentMirrorBaseUrl,
       websiteUrl,
-      githubRepo: 'alice/bilingual-reader'
+      githubRepo: 'alice/insitu'
     })
   )
   mirrorMode = 'ok'

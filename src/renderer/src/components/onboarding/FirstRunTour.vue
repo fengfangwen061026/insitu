@@ -384,7 +384,7 @@ const spotlightStyle = computed(() => {
           aria-hidden="true"
         >
           <defs>
-            <mask id="bilingual-tour-spotlight-mask">
+            <mask id="insitu-tour-spotlight-mask">
               <rect x="0" y="0" :width="viewport.width" :height="viewport.height" fill="white" />
               <rect
                 v-for="(spot, idx) in allSpotlights"
@@ -405,7 +405,7 @@ const spotlightStyle = computed(() => {
             :width="viewport.width"
             :height="viewport.height"
             class="tour-backdrop-fill"
-            mask="url(#bilingual-tour-spotlight-mask)"
+            mask="url(#insitu-tour-spotlight-mask)"
           />
         </svg>
 

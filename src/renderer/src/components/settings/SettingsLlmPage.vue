@@ -208,7 +208,7 @@ function toggleAutoTranslate(): void {
                 v-model="apiKey"
                 class="ui-input secret-input"
                 :type="showApiKey ? 'text' : 'password'"
-                :placeholder="props.status.keySet ? '已安全保存（留空则保持不变）' : 'sk-...'"
+                :placeholder="props.status.keySet ? (props.status.encryption ? '已加密保存（留空则保持不变）' : '已保存在本机文件（未加密，留空则保持不变）') : 'sk-...'"
               />
               <button
                 type="button"
@@ -311,7 +311,7 @@ function toggleAutoTranslate(): void {
                   />
                 </div>
                 <p class="field-hint">
-                  使用较慢的推理模型或本地 Ollama 时可调高至 180–300 秒，避免长段生成中途超时。
+                  使用较慢的推理模型或本地 Ollama / LM Studio 时可调高至 180–300 秒，避免长段生成中途超时。
                 </p>
               </div>
             </div>

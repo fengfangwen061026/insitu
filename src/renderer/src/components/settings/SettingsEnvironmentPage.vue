@@ -59,7 +59,7 @@ const activeOcrModeHint = computed(
             warn: settingsLoaded && !encryptionAvailable
           }"
         >
-          {{ settingsLoaded ? (encryptionAvailable ? '系统加密可用' : '本地保护模式') : '检测中…' }}
+          {{ settingsLoaded ? (encryptionAvailable ? '系统加密可用' : '本地明文文件（0600）') : '检测中…' }}
         </span>
       </div>
 
@@ -72,7 +72,7 @@ const activeOcrModeHint = computed(
           <div class="meta-row">
             <span class="meta-key">密钥加密</span>
             <span class="meta-val">
-              {{ settingsLoaded ? (encryptionAvailable ? keyStorageCopy.secureLabel : '本机隔离保护') : '检测中…' }}
+              {{ settingsLoaded ? (encryptionAvailable ? keyStorageCopy.secureLabel : '仅当前用户可读明文文件（0600）') : '检测中…' }}
             </span>
           </div>
         </div>

@@ -12,6 +12,7 @@ import {
   installApplicationMenu
 } from './services/platformWindow'
 import { startUpdater, stopUpdater } from './services/updater'
+import { migrateLegacyUserData } from './services/userDataMigration'
 
 configureMacKeychainPolicy()
 
@@ -75,6 +76,8 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock()
 if (!hasSingleInstanceLock) {
   app.quit()
 } else {
+  migrateLegacyUserData()
+
   app.on('second-instance', () => {
     focusMainWindow()
   })

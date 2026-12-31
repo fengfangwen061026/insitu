@@ -19,6 +19,7 @@ const byokBaseUrl = ref('')
 const byokModel = ref('')
 const byokApiKey = ref('')
 const byokKeySet = ref(false)
+const byokEncryptionAvailable = ref(false)
 const showByokKey = ref(false)
 const errorText = ref('')
 
@@ -31,6 +32,7 @@ onMounted(async () => {
     byokModel.value = s.model || LLM_PROVIDER_PRESETS[0].model
     byokApiKey.value = ''
     byokKeySet.value = s.keySet
+    byokEncryptionAvailable.value = s.encryptionAvailable
   } catch {
     byokBaseUrl.value = byokBaseUrl.value || LLM_PROVIDER_PRESETS[0].baseUrl
     byokModel.value = byokModel.value || LLM_PROVIDER_PRESETS[0].model
@@ -79,7 +81,7 @@ async function onSubmit(): Promise<void> {
   <form class="auth-body" @submit.prevent="onSubmit">
     <div>
       <h2 id="auth-modal-title-byok" class="auth-title">配置自定义 API</h2>
-      <p class="auth-sub">连接 OpenAI 兼容接口或本地 Ollama，密钥仅保存在本机，不消耗原页积分</p>
+      <p class="auth-sub">连接 OpenAI 兼容接口或本地 Ollama / LM Studio，密钥仅保存在本机，不消耗原页积分</p>
     </div>
 
     <div class="preset-row">
@@ -122,7 +124,7 @@ async function onSubmit(): Promise<void> {
           v-model="byokApiKey"
           class="ui-input secret-input"
           :type="showByokKey ? 'text' : 'password'"
-          :placeholder="byokKeySet ? '已在本机安全保存（留空则保持不变）' : 'sk-...'"
+          :placeholder="byokKeySet ? (byokEncryptionAvailable ? '已在本机加密保存（留空则保持不变）' : '已保存在本机文件（未加密，留空则保持不变）') : 'sk-...'"
         />
         <button
           type="button"

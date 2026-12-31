@@ -46,7 +46,7 @@ const esc = (s: string): string => s.replace(/([\\()])/g, '\\$1')
 const pdfText = (text: string, x: number, y: number, size = 10, bold = false): string =>
   `BT /${bold ? 'F2' : 'F1'} ${size} Tf ${x} ${y} Td (${esc(text)}) Tj ET`
 
-const testDir = join(tmpdir(), `bilingual-reader-pdf-table-${Date.now()}`)
+const testDir = join(tmpdir(), `insitu-pdf-table-${Date.now()}`)
 mkdirSync(testDir, { recursive: true })
 
 try {

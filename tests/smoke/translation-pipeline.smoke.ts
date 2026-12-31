@@ -299,7 +299,7 @@ try {
 
   // 9. 端到端 importFile + 并发批量翻译 + 跳过纯数字/URL + 偶发批格式降级 + 增量落盘不覆盖并发字段
   const pureNumericPara = '2026-01-01  2026-02-02  2026-03-03  2026-04-04  2026-05-05'
-  const pureUrlPara = 'https://example.com/specifications/bilingual-reader-throughput-benchmark-v2'
+  const pureUrlPara = 'https://example.com/specifications/insitu-throughput-benchmark-v2'
   const sampleMd = [
     '# Efficient Translation',
     pureNumericPara,

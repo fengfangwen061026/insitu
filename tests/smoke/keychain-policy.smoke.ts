@@ -24,8 +24,8 @@ const assert = (cond: boolean, msg: string): void => {
 
 /* ============ 1. macOS .app bundle 路径解析 ============ */
 assert(
-  resolveMacAppBundlePath('/Applications/双语阅读器.app/Contents/MacOS/双语阅读器') ===
-    '/Applications/双语阅读器.app',
+  resolveMacAppBundlePath('/Applications/原页.app/Contents/MacOS/原页') ===
+    '/Applications/原页.app',
   'resolves packaged macOS .app bundle root from execPath'
 )
 assert(
@@ -35,8 +35,8 @@ assert(
 
 /* ============ 2. codesign -dv 输出判定 ============ */
 const adhocOutput = `
-Executable=/Applications/双语阅读器.app/Contents/MacOS/双语阅读器
-Identifier=com.bilingual-reader.app
+Executable=/Applications/原页.app/Contents/MacOS/原页
+Identifier=com.insitu.app
 Format=app bundle with Mach-O thin (arm64)
 CodeDirectory v=20400 size=512 flags=0x2(adhoc) hashes=7+7 location=embedded
 Signature=adhoc
@@ -44,7 +44,7 @@ TeamIdentifier=not set
 `
 assert(!isStableMacCodeSignOutput(adhocOutput), 'rejects ad-hoc signed macOS bundle')
 
-const unsignedOutput = '/Applications/双语阅读器.app: code object is not signed at all'
+const unsignedOutput = '/Applications/原页.app: code object is not signed at all'
 assert(!isStableMacCodeSignOutput(unsignedOutput), 'rejects unsigned macOS bundle')
 
 const upstreamElectronOutput = `
@@ -58,8 +58,8 @@ assert(
 )
 
 const developerIdOutput = `
-Executable=/Applications/双语阅读器.app/Contents/MacOS/双语阅读器
-Identifier=com.bilingual-reader.app
+Executable=/Applications/原页.app/Contents/MacOS/原页
+Identifier=com.insitu.app
 Format=app bundle with Mach-O thin (arm64)
 CodeDirectory v=20500 size=600 flags=0x10000(runtime) hashes=8+7 location=embedded
 Authority=Developer ID Application: Example Studio (ABCDE12345)
@@ -70,9 +70,9 @@ TeamIdentifier=ABCDE12345
 assert(isStableMacCodeSignOutput(developerIdOutput), 'accepts Apple Developer ID signed macOS bundle')
 
 const localCertOutput = `
-Identifier=com.bilingual-reader.app
+Identifier=com.insitu.app
 CodeDirectory v=20400 size=512 flags=0x0(none) hashes=7+7 location=embedded
-Authority=Bilingual Reader Local Sign
+Authority=Insitu Local Sign
 TeamIdentifier=not set
 `
 assert(isStableMacCodeSignOutput(localCertOutput), 'accepts stable certificate-signed macOS bundle')
@@ -90,7 +90,7 @@ assert(
   !evaluateSystemKeychainAllowed({
     platform: 'darwin',
     isPackaged: false,
-    execPath: '/Applications/双语阅读器.app/Contents/MacOS/双语阅读器'
+    execPath: '/Applications/原页.app/Contents/MacOS/原页'
   }),
   'macOS unpackaged dev runtime disables Keychain to avoid password prompts'
 )
@@ -105,7 +105,7 @@ try {
   const adhocAllowed = configureMacKeychainPolicy({
     platform: 'darwin',
     isPackaged: true,
-    execPath: '/Applications/双语阅读器.app/Contents/MacOS/双语阅读器',
+    execPath: '/Applications/原页.app/Contents/MacOS/原页',
     inspectCodeSign: () => ({ exitCode: 0, stdout: '', stderr: adhocOutput })
   })
   assert(!adhocAllowed, 'packaged ad-hoc macOS build disables Keychain')
@@ -117,7 +117,7 @@ try {
   const unsignedAllowed = configureMacKeychainPolicy({
     platform: 'darwin',
     isPackaged: true,
-    execPath: '/Applications/双语阅读器.app/Contents/MacOS/双语阅读器',
+    execPath: '/Applications/原页.app/Contents/MacOS/原页',
     inspectCodeSign: () => ({ exitCode: 1, stdout: '', stderr: unsignedOutput })
   })
   assert(!unsignedAllowed, 'packaged unsigned macOS build disables Keychain')
@@ -126,7 +126,7 @@ try {
   const signedAllowed = configureMacKeychainPolicy({
     platform: 'darwin',
     isPackaged: true,
-    execPath: '/Applications/双语阅读器.app/Contents/MacOS/双语阅读器',
+    execPath: '/Applications/原页.app/Contents/MacOS/原页',
     inspectCodeSign: () => ({ exitCode: 0, stdout: '', stderr: developerIdOutput })
   })
   assert(signedAllowed, 'packaged Developer ID signed macOS build enables Keychain')
@@ -141,7 +141,7 @@ try {
 
 /* ============ 4. settings.ts 遗留密文提示与自动升级迁移 ============ */
 const prevUserData = process.env.READER_TEST_USER_DATA
-const tempUserData = mkdtempSync(join(tmpdir(), 'bilingual-reader-keychain-'))
+const tempUserData = mkdtempSync(join(tmpdir(), 'insitu-keychain-'))
 process.env.READER_TEST_USER_DATA = tempUserData
 
 const originalIsEncAvailable = safeStorage.isEncryptionAvailable
@@ -266,9 +266,25 @@ try {
   const macCopy = describeKeyStorageMechanism('darwin')
   const winCopy = describeKeyStorageMechanism('win32')
   const linuxCopy = describeKeyStorageMechanism('linux')
-  assert(macCopy.keyReentryNotice.includes('存储方式已更新') && macCopy.fallbackWarning.includes('仅当前用户可读'), 'macOS copy explains safe local fallback and key reentry cleanly')
-  assert(!winCopy.keyReentryNotice.includes('macOS') && !winCopy.keyReentryNotice.includes('钥匙串'), 'Windows reentry notice avoids macOS terms')
-  assert(!linuxCopy.keyReentryNotice.includes('macOS') && !linuxCopy.keyReentryNotice.includes('Keychain'), 'Linux reentry notice avoids macOS terms')
+  assert(
+    macCopy.keyReentryNotice.includes('存储方式已更新') &&
+      macCopy.fallbackWarning.includes('仅当前用户可读') &&
+      !macCopy.fallbackWarning.includes('安全文件') &&
+      macCopy.fallbackWarning.includes('明文'),
+    'macOS copy explains plaintext 0600 local fallback and key reentry cleanly'
+  )
+  assert(
+    winCopy.fallbackWarning.includes('明文') &&
+      !winCopy.keyReentryNotice.includes('macOS') &&
+      !winCopy.keyReentryNotice.includes('钥匙串'),
+    'Windows fallback copy states plaintext storage and reentry notice avoids macOS terms'
+  )
+  assert(
+    linuxCopy.fallbackWarning.includes('明文') &&
+      !linuxCopy.keyReentryNotice.includes('macOS') &&
+      !linuxCopy.keyReentryNotice.includes('Keychain'),
+    'Linux fallback copy states plaintext storage and reentry notice avoids macOS terms'
+  )
 } finally {
   globalThis.fetch = originalFetch
   safeStorage.isEncryptionAvailable = originalIsEncAvailable

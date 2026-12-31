@@ -155,7 +155,7 @@ function getPresetFont(id: PresetFontId): PresetFontDefinition {
 /** 为自定义字体生成无特殊字符的安全 CSS font-family 名称 */
 export function getCustomFontCssFamily(rawId: string): string {
   const safe = rawId.replace(/[^a-zA-Z0-9_-]/g, '')
-  return `BilingualReaderCustom-${safe}`
+  return `InsituCustom-${safe}`
 }
 
 /** 生成自定义字体在卡片预览与界面中的安全 CSS font-family 列表 */

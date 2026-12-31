@@ -1,5 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { buildGlobalFontStack, type GlobalFontId } from '@shared/fonts'
+import { readMigratedLocalStorage } from '@renderer/utils/localStorage'
 import {
   normalizePreferences,
   PREFERENCE_DEFAULTS,
@@ -30,11 +31,12 @@ export type {
   ReaderWidth
 }
 
-const STORAGE_KEY = 'bilingual-reader:prefs:v1'
+const STORAGE_KEY = 'insitu:prefs:v1'
+const LEGACY_STORAGE_KEY = 'bilingual-reader:prefs:v1'
 
 function loadPreferences(): PreferencesState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
+    const raw = readMigratedLocalStorage(STORAGE_KEY, LEGACY_STORAGE_KEY)
     if (!raw) return { ...PREFERENCE_DEFAULTS }
     return normalizePreferences(JSON.parse(raw) as Partial<PreferencesState>)
   } catch {

@@ -1,4 +1,4 @@
-appId: com.bilingual-reader.app
+appId: com.insitu.app
 productName: 原页
 copyright: Copyright © 2026
 
@@ -47,6 +47,8 @@ win:
   artifactName: insitu-${version}-win-${arch}.${ext}
 
 nsis:
+  # 保留原 com.bilingual-reader.app 派生的 NSIS GUID，确保 Windows 旧版可无缝覆盖升级且不残留双卸载项
+  guid: f55ed46c-6690-5dbb-b3d8-88ab08f88158
   oneClick: false
   allowToChangeInstallationDirectory: true
   perMachine: false
@@ -64,5 +66,5 @@ linux:
   category: Office
   desktop:
     Name: 原页
-    StartupWMClass: bilingual-reader
+    StartupWMClass: insitu
   artifactName: insitu-${version}-linux-${arch}.${ext}

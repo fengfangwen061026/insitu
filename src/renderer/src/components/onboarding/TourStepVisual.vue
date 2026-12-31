@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { ANNOTATION_COLORS, ANNOTATION_COLOR_META } from '@shared/annotations'
 import type { TourVisualKind } from '@renderer/core/onboarding'
+import { LLM_PROVIDER_PRESETS } from '@renderer/core/settings'
 import { assistantState, commercialState } from '@renderer/stores/app'
 import { effectiveTheme, selectManualTheme, THEME_META, type AppTheme } from '@renderer/stores/preferences'
 import AppIcon from '@renderer/components/AppIcon.vue'
@@ -166,7 +167,7 @@ const FSRS_PREVIEW_RATINGS = [
         邮箱一键登录即赠 <b>300 体验积分</b>（3 天有效），首充还可解锁多格式导出；也支持随时使用自定义 API。
       </span>
       <span v-else>
-        尚未完成自定义接口配置，建议先填写 <b>接口地址、模型与 API Key</b>（内置 6 家预设与本地 Ollama）。
+        尚未完成自定义接口配置，建议先填写 <b>接口地址、模型与 API Key</b>（内置 {{ LLM_PROVIDER_PRESETS.length }} 家预设，含本地 Ollama / LM Studio）。
       </span>
     </div>
   </div>

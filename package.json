@@ -1,10 +1,10 @@
 {
-  "name": "bilingual-reader",
+  "name": "insitu",
   "version": "0.0.1",
   "private": true,
   "description": "原页 · Insitu — 原位排版 AI 双语精读工作台（macOS / Windows / Linux）",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/fengfangwen061026/insitu#readme",
+  "homepage": "https://github.com/fengfuwan/insitu#readme",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
@@ -41,6 +41,6 @@
   "author": "Feng Fuwan (风拂晚)",
   "repository": {
     "type": "git",
-    "url": "https://github.com/fengfangwen061026/insitu.git"
+    "url": "https://github.com/fengfuwan/insitu.git"
   }
 }

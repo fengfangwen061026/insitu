@@ -28,7 +28,7 @@ const assertCode = async (task: Promise<unknown>, code: string, msg: string): Pr
   }
 }
 
-const root = mkdtempSync(join(tmpdir(), 'bilingual-reader-export-smoke-'))
+const root = mkdtempSync(join(tmpdir(), 'insitu-export-smoke-'))
 process.env.READER_TEST_USER_DATA = join(root, 'userData')
 const secret = 'smoke-only-export-secret'
 const doc: DocData = {

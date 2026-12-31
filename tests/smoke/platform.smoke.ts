@@ -178,7 +178,7 @@ assert(bomDoc.title === 'Windows Notes', `parses heading title cleanly after UTF
 assert(bomDoc.paragraphs.length === 3 && bomDoc.paragraphs[0] === '# Windows Notes', 'preserves paragraphs cleanly with BOM and CRLF')
 
 const prevUserData = process.env.READER_TEST_USER_DATA
-const freshRoot = mkdtempSync(join(tmpdir(), 'bilingual-reader-platform-'))
+const freshRoot = mkdtempSync(join(tmpdir(), 'insitu-platform-'))
 const nestedUserData = join(freshRoot, 'nested-user-data')
 process.env.READER_TEST_USER_DATA = nestedUserData
 

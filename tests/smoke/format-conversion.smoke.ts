@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const testRoot = mkdtempSync(join(tmpdir(), 'bilingual-reader-format-conv-'))
+const testRoot = mkdtempSync(join(tmpdir(), 'insitu-format-conv-'))
 const testUserData = join(testRoot, 'userdata')
 process.env.READER_TEST_USER_DATA = testUserData
 

@@ -53,7 +53,7 @@ function isPrivateOcrPath(path: string, directory: boolean): boolean {
 
 /** mkdtemp 在 POSIX 上以 0700 创建目录；Windows 使用用户临时目录的继承 ACL。 */
 function createOcrWorkDir(parent = tmpdir()): string {
-  return mkdtempSync(join(parent, 'bilingual-reader-ocr-'))
+  return mkdtempSync(join(parent, 'insitu-ocr-'))
 }
 
 const CJK_CHAR_RE = /[\u3400-\u9fff\uf900-\ufaff]/

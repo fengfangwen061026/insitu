@@ -30,7 +30,7 @@ const assert = (cond: boolean, msg: string): void => {
   console.log('PASS:', msg)
 }
 
-const workDir = mkdtempSync(join(tmpdir(), 'bilingual-reader-import-diag-'))
+const workDir = mkdtempSync(join(tmpdir(), 'insitu-import-diag-'))
 const prevUserData = process.env.READER_TEST_USER_DATA
 process.env.READER_TEST_USER_DATA = workDir
 

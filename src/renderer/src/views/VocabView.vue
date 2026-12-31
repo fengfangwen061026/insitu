@@ -17,6 +17,7 @@ import { buildAnkiTsv, buildObsidianMarkdown } from '@renderer/core/vocabExport'
 import { findSavedWordDefinition, lookupLocalDict } from '@renderer/data/dict'
 import { cleanIpcError, refreshVocab, store, ui } from '@renderer/stores/app'
 import { toast } from '@renderer/utils/toast'
+import { readMigratedLocalStorage } from '@renderer/utils/localStorage'
 import AppIcon from '@renderer/components/AppIcon.vue'
 import MotionCollapse from '@renderer/components/common/MotionCollapse.vue'
 import VocabSidebar from '@renderer/components/vocab/VocabSidebar.vue'
@@ -30,10 +31,11 @@ type ExportFormat = 'csv' | 'md' | 'anki' | 'obsidian'
 type StoredSchedule = Pick<FsrsUpdate, 'lastReviewedAt' | 'fsrsStability' | 'fsrsDifficulty' | 'fsrsState' | 'fsrsLapses' | 'nextReviewAt'>
 
 // 兼容旧版仅存本机的复习计划；主进程未含 FSRS 字段时按复习时间戳回填。
-const SCHEDULE_KEY = 'bilingual-reader:vocab-fsrs:v1'
+const SCHEDULE_KEY = 'insitu:vocab-fsrs:v1'
+const LEGACY_SCHEDULE_KEY = 'bilingual-reader:vocab-fsrs:v1'
 function loadSchedules(): Map<string, StoredSchedule> {
   try {
-    return new Map(JSON.parse(window.localStorage.getItem(SCHEDULE_KEY) ?? '[]'))
+    return new Map(JSON.parse(readMigratedLocalStorage(SCHEDULE_KEY, LEGACY_SCHEDULE_KEY) ?? '[]'))
   } catch {
     return new Map()
   }
