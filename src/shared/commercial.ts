@@ -78,6 +78,7 @@ export interface CommercialAccountState {
   paidCredits: number
   reservedCredits: number
   exportUnlocked: boolean
+  /** 用户自定义的云端服务地址；为空表示使用内置默认服务或已由系统配置锁定 */
   apiBaseUrl: string
   apiBaseUrlLocked: boolean
   deviceId: string

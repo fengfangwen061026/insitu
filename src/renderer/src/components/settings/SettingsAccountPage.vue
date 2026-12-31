@@ -119,11 +119,14 @@ function setMode(aiMode: AiProviderMode): void {
   })
 }
 
-function saveAddress(): void {
+function saveAddress(nextAddress = address.value): void {
+  const trimmed = nextAddress.trim()
   void run(async () => {
-    state.value = await api.commercialSetConfig({ apiBaseUrl: address.value })
+    const updated = await api.commercialSetConfig({ apiBaseUrl: trimmed })
+    state.value = updated
+    address.value = updated.apiBaseUrl
     await refresh()
-    message.value = '服务地址已保存'
+    message.value = updated.apiBaseUrl ? '服务地址已保存' : '已恢复默认服务地址'
   })
 }
 
@@ -305,15 +308,40 @@ function removeAccount(): void {
         </p>
         <details v-if="state" class="advanced">
           <summary>高级设置</summary>
-          <form class="account-field" @submit.prevent="saveAddress">
+          <form class="account-field" @submit.prevent="saveAddress()">
             <label class="account-field">
-              云端服务地址
-              <input v-model.trim="address" class="ui-input" type="url" required :disabled="state.apiBaseUrlLocked" />
+              自定义云端服务地址
+              <input
+                v-model.trim="address"
+                class="ui-input"
+                type="url"
+                autocomplete="off"
+                spellcheck="false"
+                :placeholder="state.apiBaseUrlLocked ? '已由系统配置锁定' : '留空使用默认服务，输入 HTTPS 地址可替换'"
+                :disabled="state.apiBaseUrlLocked"
+              />
             </label>
-            <p class="desc">{{ state.apiBaseUrlLocked ? '当前服务地址已由系统配置锁定。' : '更改服务地址后将退出当前登录状态。' }}</p>
+            <p class="desc">
+              {{
+                state.apiBaseUrlLocked
+                  ? '当前服务地址已由系统配置锁定。'
+                  : state.apiBaseUrl
+                    ? '当前已替换为自定义服务地址；清空保存或恢复默认即可切回内置服务，更改后将退出当前登录状态。'
+                    : '默认使用内置云端服务；输入自定义 HTTPS 地址保存后将替换默认地址，并退出当前登录状态。'
+              }}
+            </p>
             <div class="actions">
-              <button class="btn btn-sm" :disabled="busy || state.apiBaseUrlLocked || address === state.apiBaseUrl">
+              <button class="btn btn-sm" type="submit" :disabled="busy || state.apiBaseUrlLocked || address === state.apiBaseUrl">
                 保存地址
+              </button>
+              <button
+                v-if="state.apiBaseUrl && !state.apiBaseUrlLocked"
+                class="btn btn-ghost btn-sm"
+                type="button"
+                :disabled="busy"
+                @click="saveAddress('')"
+              >
+                恢复默认
               </button>
             </div>
           </form>

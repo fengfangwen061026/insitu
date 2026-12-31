@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
@@ -47,6 +47,20 @@ if (process.argv[2] === '--check-restart') {
   assert.equal(migrated.fallbackRefreshToken, undefined)
   assert.equal(migrated.encryptedRefreshToken, blob.toString('base64'))
   assert.equal(authStore.getRefreshToken(apiBaseUrl), initialRefresh)
+  process.exit(0)
+}
+if (process.argv[2] === '--check-legacy-scrub') {
+  assert.ok(process.env.READER_TEST_USER_DATA)
+  delete process.env.INSITU_CLOUD_URL
+  const { apiBaseUrl, customApiBaseUrl } = authStore.getConfig()
+  assert.equal(customApiBaseUrl, '')
+  assert.equal(commercial.currentState().apiBaseUrl, '')
+  assert.equal(commercial.currentState().loggedIn, true)
+  assert.equal(authStore.getRefreshToken(apiBaseUrl), initialRefresh)
+  const scrubbed = readFileSync(join(process.env.READER_TEST_USER_DATA, 'commercial.json'), 'utf8')
+  assert.equal(scrubbed.includes(apiBaseUrl), false)
+  assert.equal(JSON.parse(scrubbed).apiBaseUrl, undefined)
+  assert.equal(JSON.parse(scrubbed).sessionOrigin, 'default')
   process.exit(0)
 }
 
@@ -283,7 +297,64 @@ try {
   registerExportIpc()
   const handlers = (ipcMain as unknown as { _handlers: Map<string, (event: object, input: object) => unknown> })._handlers
   const invoke = async <T>(name: string, input: object): Promise<T> => await handlers.get(name)!({}, input) as T
+  const defaultConfig = authStore.getConfig()
+  assert.ok(defaultConfig.apiBaseUrl.startsWith('https://'))
+  assert.equal(defaultConfig.customApiBaseUrl, '')
+  assert.equal(commercial.currentState().apiBaseUrl, '')
+  assert.equal(commercial.currentState().apiBaseUrlLocked, false)
+  const defaultDisk = readFileSync(join(root, 'commercial.json'), 'utf8')
+  assert.equal(defaultDisk.includes(defaultConfig.apiBaseUrl), false)
+  assert.equal(JSON.parse(defaultDisk).apiBaseUrl, undefined)
+
+  authStore.setRefreshToken(defaultConfig.apiBaseUrl, initialRefresh)
+  const defaultSessionDisk = readFileSync(join(root, 'commercial.json'), 'utf8')
+  assert.equal(defaultSessionDisk.includes(defaultConfig.apiBaseUrl), false)
+  assert.equal(JSON.parse(defaultSessionDisk).sessionOrigin, 'default')
+  const legacyRoot = mkdtempSync(join(tmpdir(), 'insitu-commercial-legacy-'))
+  try {
+    const legacyStored = {
+      ...JSON.parse(defaultSessionDisk),
+      apiBaseUrl: defaultConfig.apiBaseUrl,
+      sessionOrigin: defaultConfig.apiBaseUrl
+    }
+    writeFileSync(join(legacyRoot, 'commercial.json'), JSON.stringify(legacyStored, null, 2), 'utf8')
+    execFileSync(process.execPath, [process.argv[1], '--check-legacy-scrub'], {
+      stdio: 'inherit',
+      timeout: 5_000,
+      env: { ...process.env, READER_TEST_USER_DATA: legacyRoot }
+    })
+  } finally {
+    rmSync(legacyRoot, { recursive: true, force: true })
+  }
+  authStore.clearRefreshToken()
+
+  process.env.INSITU_CLOUD_URL = 'https://locked.example.test'
+  try {
+    const locked = commercial.currentState()
+    assert.equal(locked.apiBaseUrlLocked, true)
+    assert.equal(locked.apiBaseUrl, '')
+    assert.equal(authStore.getConfig().apiBaseUrl, 'https://locked.example.test')
+    await assert.rejects(invoke('commercial:setConfig', { apiBaseUrl: 'https://other.example.test' }), /已由系统配置锁定/)
+  } finally {
+    delete process.env.INSITU_CLOUD_URL
+  }
+
+  const customState = await invoke<CommercialAccountState>('commercial:setConfig', { apiBaseUrl: 'https://custom.example.test/' })
+  assert.equal(customState.apiBaseUrl, 'https://custom.example.test')
+  assert.equal(authStore.getConfig().apiBaseUrl, 'https://custom.example.test')
+  const restored = await invoke<CommercialAccountState>('commercial:setConfig', { apiBaseUrl: '' })
+  assert.equal(restored.apiBaseUrl, '')
+  assert.equal(authStore.getConfig().apiBaseUrl, defaultConfig.apiBaseUrl)
+  assert.equal(readFileSync(join(root, 'commercial.json'), 'utf8').includes(defaultConfig.apiBaseUrl), false)
+  await invoke<CommercialAccountState>('commercial:setConfig', { apiBaseUrl: 'https://custom.example.test' })
+  const echoDefault = await invoke<CommercialAccountState>('commercial:setConfig', { apiBaseUrl: defaultConfig.apiBaseUrl })
+  assert.equal(echoDefault.apiBaseUrl, '')
+  assert.equal(authStore.getConfig().apiBaseUrl, defaultConfig.apiBaseUrl)
+  assert.equal(readFileSync(join(root, 'commercial.json'), 'utf8').includes(defaultConfig.apiBaseUrl), false)
+  console.log('PASS: 默认云端地址不向渲染层与本地配置暴露、旧配置自动清理且支持自定义替换与恢复默认')
+
   const initial = commercial.setConfig({ apiBaseUrl: baseUrl })
+  assert.equal(initial.apiBaseUrl, baseUrl)
   assert.equal(initial.aiMode, 'hosted')
   assert.equal(initial.loggedIn, false)
   assert.equal(initial.bonusExpiresAt, null)
@@ -465,6 +536,23 @@ try {
   assert.equal(commercial.currentState().loggedIn, false)
   assert.deepEqual(serverErrors, [])
   console.log('PASS: 会话续期后登出与注销')
+
+  const closedServer = createServer()
+  closedServer.listen(0, '127.0.0.1')
+  await once(closedServer, 'listening')
+  const closedAddr = closedServer.address()
+  assert.ok(closedAddr && typeof closedAddr !== 'string')
+  const unreachableUrl = `http://127.0.0.1:${closedAddr.port}`
+  await new Promise<void>(resolve => closedServer.close(() => resolve()))
+  commercial.setConfig({ apiBaseUrl: unreachableUrl })
+  await assert.rejects(commercial.sendCode(email), (err: unknown) => {
+    assert.ok(err instanceof Error)
+    assert.match(err.message, /无法连接到云端服务/)
+    assert.equal(err.message.includes('127.0.0.1'), false)
+    assert.equal(err.message.includes(String(closedAddr.port)), false)
+    return true
+  })
+  console.log('PASS: 云端网络异常提示不暴露服务地址')
 } finally {
   BrowserWindow.getAllWindows = originalWindows
   shell.openExternal = originalOpen

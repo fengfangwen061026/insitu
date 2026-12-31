@@ -120,7 +120,15 @@ export function currentState(): CommercialAccountState {
   const profile = loggedIn
     ? { nickname: wallet.nickname, avatar: wallet.avatar }
     : store.getLocalProfile()
-  return { ...settings, ...wallet, ...profile, loggedIn }
+  return {
+    ...wallet,
+    ...profile,
+    loggedIn,
+    deviceId: settings.deviceId,
+    aiMode: settings.aiMode,
+    apiBaseUrl: settings.customApiBaseUrl,
+    apiBaseUrlLocked: settings.apiBaseUrlLocked
+  }
 }
 function broadcast(): void {
   const state = currentState()
@@ -150,12 +158,21 @@ function updateWallet(data: RecordData): void {
 }
 
 const post = (body: RecordData): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
-function send(base: string, path: string, init: RequestInit = {}, token = '', signal?: AbortSignal): Promise<Response> {
+async function send(base: string, path: string, init: RequestInit = {}, token = '', signal?: AbortSignal): Promise<Response> {
   const headers = new Headers(init.headers)
   if (init.body) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const fetcher = app.isReady() && typeof net?.fetch === 'function' ? net.fetch.bind(net) : fetch
-  return fetcher(`${base}${path}`, { ...init, headers, signal, redirect: 'error' })
+  try {
+    return await fetcher(`${base}${path}`, { ...init, headers, signal, redirect: 'error' })
+  } catch (err) {
+    if (err && typeof err === 'object') {
+      const e = err as { name?: unknown; code?: unknown }
+      if (e.name === 'AbortError' || e.code === 'ABORT_ERR') throw err
+      if (e.name === 'TimeoutError') throw new Error('连接云端服务超时，请稍后重试')
+    }
+    throw new Error('无法连接到云端服务，请检查网络连接后重试')
+  }
 }
 async function json(response: Response): Promise<RecordData> {
   const body = record(await response.json().catch(() => ({})))

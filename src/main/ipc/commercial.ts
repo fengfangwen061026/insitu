@@ -24,9 +24,14 @@ export function registerCommercialIpc(): void {
   ipcMain.handle('commercial:status', () => commercial.status())
   ipcMain.handle('commercial:setConfig', (_e, value: unknown) => {
     const input = record(value)
-    if (input.apiBaseUrl !== undefined && typeof input.apiBaseUrl !== 'string') throw new Error('地址无效')
+    if (input.apiBaseUrl !== undefined && (typeof input.apiBaseUrl !== 'string' || input.apiBaseUrl.length > 2048)) {
+      throw new Error('地址无效')
+    }
     if (input.aiMode !== undefined && input.aiMode !== 'hosted' && input.aiMode !== 'byok') throw new Error('模式无效')
-    return commercial.setConfig({ apiBaseUrl: input.apiBaseUrl === undefined ? undefined : text(input.apiBaseUrl, 2048), aiMode: input.aiMode })
+    return commercial.setConfig({
+      apiBaseUrl: input.apiBaseUrl === undefined ? undefined : input.apiBaseUrl.trim(),
+      aiMode: input.aiMode
+    })
   })
   ipcMain.handle('commercial:sendCode', (_e, value: unknown) => commercial.sendCode(email(record(value).email)))
   ipcMain.handle('commercial:login', (_e, value: unknown) => {
