@@ -19,6 +19,7 @@ In-Situ PDF Typesetting · Full-Document Glossary Pre-Read · Contextual Lookup 
   <img src="https://img.shields.io/badge/TypeScript-5.6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.6" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-8B4A2B?style=flat-square" alt="macOS Windows Linux" />
   <img src="https://img.shields.io/badge/LLM-OpenAI%20Compatible-10A37F?style=flat-square" alt="OpenAI Compatible" />
+  <a href="https://www.byoaik.com/tools/insitu/"><img src="https://img.shields.io/badge/BYOAIK-Runtime%20Verified%20Grade%20A%20(90%2F97)-2E7D32?style=flat-square" alt="BYOAIK Runtime Verified Grade A" /></a>
 </p>
 
 <p>
@@ -53,7 +54,7 @@ Named after the academic Latin phrase *in situ* ("in its original place"), Insit
 
 ## Screenshots
 
-Real captures of **Insitu (`v1.0.3` unified warm-brown paper UI)** across all three themes (**Xuan Paper `#8B4A2B`**, **Parchment `#8B4A2B`**, and **Ink Night `#CF9168`**) running on *3D Gaussian Splatting (SIGGRAPH 2023)*:
+Real captures of **Insitu (`v1.0.5` unified warm-brown paper UI)** across all three themes (**Xuan Paper `#8B4A2B`**, **Parchment `#8B4A2B`**, and **Ink Night `#CF9168`**) running on *3D Gaussian Splatting (SIGGRAPH 2023)*:
 
 <p align="center">
   <img src="docs/screenshots/dual-pane-paper.webp" width="100%" alt="Insitu Xuan Paper theme dual-pane in-situ PDF translation on 3D Gaussian Splatting page 1" />
@@ -144,7 +145,7 @@ Core logic is implemented in TypeScript with native prebuilt installers across a
 
 ### 1. Download Prebuilt Installers (Recommended)
 
-Download the latest official release (`v1.0.3`) for your OS and CPU architecture from **[GitHub Releases](https://github.com/fengfuwan/insitu/releases/latest)** or the **[official download page](https://fengfuwan.com/en/products/insitu/#download)** (accompanied by `SHA256SUMS.txt`):
+Download the latest official release (`v1.0.5`) for your OS and CPU architecture from **[GitHub Releases](https://github.com/fengfuwan/insitu/releases/latest)** or the **[official download page](https://fengfuwan.com/en/products/insitu/#download)** (accompanied by `SHA256SUMS.txt`):
 
 | Platform & Architecture | Installer Filename |
 | :--- | :--- |
@@ -175,7 +176,7 @@ Download the latest official release (`v1.0.3`) for your OS and CPU architecture
   - Open the app, click **Sign in for 300 free credits** (or open **Settings → Account & Credits**), and sign in with email verification to receive **300 trial credits** (~30K English words, valid 3 days, first sign-in per device). Optional pay-as-you-go packs are available via Alipay (paid credits never expire and permanently unlock official multi-format bilingual export).
 - **Option B — Open-Source BYOK (Any OpenAI-Compatible API, Free Forever)**:
   1. Switch to **Open-Source BYOK** in **Settings → Account & Credits**, then open **Settings → AI Models & Translation**.
-  2. Enter your **Base URL** (such as `https://api.openai.com/v1`, `https://api.deepseek.com/v1`, or local **Ollama**), **Model**, and **API Key**, save, and click **Test Connection**.
+  2. Pick a built-in preset (DeepSeek, OpenAI, OpenRouter, SiliconFlow, Zhipu GLM, Moonshot Kimi, Alibaba Qwen, local Ollama, or LM Studio) or enter any OpenAI-compatible **Base URL**, **Model**, and **API Key**, save, and click **Test Connection**.
 
 Return to the **Shelf** and drop in `.pdf`, `.epub`, `.md`, `.txt`, or any of the 20 supported formats to begin reading.
 
@@ -209,6 +210,8 @@ Official website builds and GitHub Releases builds use separate release channels
 ---
 
 ## Local Data & Privacy
+
+> **Independent Runtime Audit ([BYOAIK Runtime Verified ✓](https://www.byoaik.com/tools/insitu/))**: On `2026-12-31`, BYOAIK executed two live runtime network probes against `Insitu v1.0.5` ([raw probe log `observations/insitu.json`](https://github.com/ShekharBhardwaj/byoaik-probe/blob/main/observations/insitu.json)) and awarded **Grade A (`90/100` key handling · `97/100` verifiability)**, confirming the API key went exclusively to the configured provider (`api.openai.com`) with zero analytics or telemetry hosts contacted.
 
 All user files stay locally inside Electron's `userData` directory in transparent, easy-to-backup plain formats:
 

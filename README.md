@@ -18,6 +18,7 @@ PDF 原位译文排版 · 全篇预读术语定位 · 语境化查词与单词�
   <img src="https://img.shields.io/badge/TypeScript-5.6-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.6" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-8B4A2B?style=flat-square" alt="macOS Windows Linux" />
   <img src="https://img.shields.io/badge/LLM-OpenAI%20Compatible-10A37F?style=flat-square" alt="OpenAI Compatible" />
+  <a href="https://www.byoaik.com/tools/insitu/"><img src="https://img.shields.io/badge/BYOAIK-Runtime%20Verified%20Grade%20A%20(90%2F97)-2E7D32?style=flat-square" alt="BYOAIK Runtime Verified Grade A" /></a>
 </p>
 
 <p>
@@ -52,7 +53,7 @@ PDF 原位译文排版 · 全篇预读术语定位 · 语境化查词与单词�
 
 ## 界面实拍
 
-以下均为 **原页 · Insitu（`v1.0.3` 同款暖棕三套纸感主题）**（**宣纸 `#8B4A2B`** / **羊皮 `#8B4A2B`** / **墨夜 `#CF9168`**）在 *3D Gaussian Splatting (SIGGRAPH 2023)* 上的实机运行截图：
+以下均为 **原页 · Insitu（`v1.0.5` 同款暖棕三套纸感主题）**（**宣纸 `#8B4A2B`** / **羊皮 `#8B4A2B`** / **墨夜 `#CF9168`**）在 *3D Gaussian Splatting (SIGGRAPH 2023)* 上的实机运行截图：
 
 <p align="center">
   <img src="docs/screenshots/dual-pane-paper.webp" width="100%" alt="宣纸主题双栏原位对照 — 3D Gaussian Splatting 第 1 页" />
@@ -143,7 +144,7 @@ PDF 原位译文排版 · 全篇预读术语定位 · 语境化查词与单词�
 
 ### 1. 下载预构建安装包（推荐）
 
-前往本仓库右侧 **[Releases](https://github.com/fengfuwan/insitu/releases/latest)** 页面（或[官网产品下载页](https://fengfuwan.com/products/insitu/#download)）下载对应系统与架构的最新正式版（`v1.0.3`）安装包（同步附带 `SHA256SUMS.txt` 校验文件）：
+前往本仓库右侧 **[Releases](https://github.com/fengfuwan/insitu/releases/latest)** 页面（或[官网产品下载页](https://fengfuwan.com/products/insitu/#download)）下载对应系统与架构的最新正式版（`v1.0.5`）安装包（同步附带 `SHA256SUMS.txt` 校验文件）：
 
 | 平台与架构 | 安装包命名规则 |
 | :--- | :--- |
@@ -174,7 +175,7 @@ PDF 原位译文排版 · 全篇预读术语定位 · 语境化查词与单词�
   - 打开应用，点击右上角「登录领 300 积分」（或进入「设置 → 账号与积分」），使用邮箱验证码一键登录即可领取 **300 体验积分**（约可翻译 3 万英文词，3 天有效，同设备仅首次发放）；按需支持支付宝充值（永不过期并永久解锁多格式双语导出）。
 - **方式 B：开源 BYOK（自带任意 OpenAI 兼容接口，永久免费）**
   1. 进入「设置 → 账号与积分」切换为 **开源 BYOK**，再进入「设置 → AI 模型与翻译」。
-  2. 填写 **Base URL**（如 `https://api.openai.com/v1`、`https://api.deepseek.com/v1` 或本地 Ollama）、**Model** 与 **API Key**，保存并点击 **测试连接**。
+  2. 填写或直接选用内置预设（DeepSeek、OpenAI、OpenRouter、硅基流动、智谱 GLM、Kimi、通义千问、本机 Ollama 或 LM Studio）与 **API Key**，保存并点击 **测试连接**。
 
 回到 **书架** 导入英文 `.pdf` / `.epub` / `.md` / `.txt` 等 20 类文档即可开始双语精读。
 
@@ -208,6 +209,8 @@ PDF 原位译文排版 · 全篇预读术语定位 · 语境化查词与单词�
 ---
 
 ## 本地数据与隐私
+
+> **独立运行态审计（[BYOAIK Runtime Verified ✓](https://www.byoaik.com/tools/insitu/)）**：第三方 BYOK 隐私审计目录 BYOAIK 于 `2026-12-31` 对 `Insitu v1.0.5` 进行了两次实机无痕网络探针抓取（[完整探针记录 `observations/insitu.json`](https://github.com/ShekharBhardwaj/byoaik-probe/blob/main/observations/insitu.json)），授予 **Grade A（密钥处理 `90/100` · 可验证性 `97/100`）**，证实 BYOK 模式下 API Key 仅直连所选模型商（`api.openai.com`）、零统计遥测主机请求。
 
 所有数据默认完全保存在本机 Electron `userData` 目录，格式透明、易于备份与迁移：
 
